@@ -81,6 +81,17 @@ def main():
         r = run(dest)
         check(r.returncode != 0, "refused: destination not empty")
 
+        # another port: the board name goes into that port's port_cfg.h
+        dest_f1 = os.path.join(root, "f103")
+        r = run(dest_f1, "--port", "stm32f103", "--board", "f1-board")
+        f1_h = os.path.join(dest_f1, "src", "port", "stm32f103", "port_cfg.h")
+        check(r.returncode == 0 and '"f1-board"' in open(f1_h, encoding="utf-8").read()
+              and "port: stm32f103" in open(os.path.join(dest_f1, "BASE_VERSION"), encoding="utf-8").read(),
+              "--port stm32f103: board name in its port_cfg.h")
+        # only what git tracks (the test runs inside a clone)
+        check(not os.path.exists(os.path.join(dest_f1, "_mailbox")) and
+              not os.path.exists(os.path.join(dest_f1, "build")), "no untracked / ignored folders")
+
         # the export stands alone: configure it and run one host test inside it
         build = os.path.join(root, "build")
         ok = subprocess.run([a.cmake, "-S", dest, "-B", build], capture_output=True, text=True).returncode == 0

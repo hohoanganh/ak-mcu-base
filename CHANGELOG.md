@@ -9,6 +9,9 @@ Tổng hợp tính năng v1.2.0 – v1.3.0 (Modbus mới + OTA qua RS485):
 
 ## Chưa phát hành
 
+- **`new_project.py` chỉ xuất file git theo dõi.** Trước đây chép mọi thứ trong thư mục clone, nên dự án mới mang theo
+  hộp thư phiên (`_mailbox/`), log Renode, thư mục chưa commit (18 MB thừa ở lần xuất đầu cho F103). Không có git thì
+  vẫn chép như cũ. `test_new_project` kiểm thêm `--port stm32f103` và việc này.
 - **Port STM32F103C8 (`port/stm32f103`, `make stm32f1`).** 64K flash, 20K RAM, 72 MHz từ thạch anh 8 MHz (64 MHz HSI
   nếu thạch anh không lên), viết trên thanh ghi với header CMSIS F1 mới chép vào `third_party/stm32f1`. BOOT 12K, APP
   25K, STAGING 25K trong flash, NVM hai trang 1K cuối. Console USART2 (hoặc USART1), RS485 trên USART3 + PB12 cho

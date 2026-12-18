@@ -60,18 +60,34 @@ def base_version():
     return "unknown (no git)"
 
 
+def tracked_files():
+    """Files git tracks in the base, None without git. Only these are the base:
+    a clone also holds ignored and untracked things (build logs, the session
+    mailbox, side projects) that must not end up in a product."""
+    try:
+        r = subprocess.run(["git", "-C", BASE, "ls-files", "-z"], capture_output=True, timeout=30)
+        if r.returncode == 0 and r.stdout:
+            return {os.path.normpath(f.decode("utf-8")) for f in r.stdout.split(b"\0") if f}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def copy_base(dest):
     n = 0
+    tracked = tracked_files()
     for root, dirs, files in os.walk(BASE):
         rel = os.path.relpath(root, BASE)
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (rel == "docs" and d in SKIP_DOCS)]
         out = dest if rel == "." else os.path.join(dest, rel)
-        os.makedirs(out, exist_ok=True)
         for f in files:
             if f in SKIP_FILES or os.path.splitext(f)[1] in SKIP_EXT:
                 continue
             if rel == "docs" and f.endswith(".html"):       # pages of the web site
                 continue
+            if tracked is not None and os.path.normpath(os.path.join(rel, f)) not in tracked:
+                continue
+            os.makedirs(out, exist_ok=True)
             shutil.copy2(os.path.join(root, f), os.path.join(out, f))
             n += 1
     return n
