@@ -11,6 +11,15 @@
   <a href="https://hohoanganh.github.io/ak-mcu-base/play/pong.html"><img src="https://img.shields.io/badge/TWO%20KITS-play%20Pong%20over%20RS485-d9e1ea?style=for-the-badge&labelColor=0b0f14" alt="Two kits play Pong over RS485"></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/hohoanganh/ak-mcu-base/actions/workflows/ak-mcu-base.yml"><img src="https://img.shields.io/github/actions/workflow/status/hohoanganh/ak-mcu-base/ak-mcu-base.yml?branch=main&amp;label=CI&amp;logo=githubactions&amp;logoColor=white&amp;style=flat-square&amp;labelColor=0b0f14" alt="CI"></a>
+  <a href="https://github.com/hohoanganh/ak-mcu-base/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-d9e1ea?style=flat-square&amp;labelColor=0b0f14" alt="license MIT"></a>
+  <a href="https://github.com/hohoanganh/ak-mcu-base/blob/main/docs/ak-mcu-base.md"><img src="https://img.shields.io/badge/chip-STM32L151-d9e1ea?style=flat-square&amp;labelColor=0b0f14&amp;logo=stmicroelectronics&amp;logoColor=white" alt="chip STM32L151"></a>
+  <a href="https://github.com/hohoanganh/ak-mcu-base/blob/main/docs/ak-mcu-base.md"><img src="https://img.shields.io/badge/C99-no%20RTOS-d9e1ea?style=flat-square&amp;labelColor=0b0f14&amp;logo=c&amp;logoColor=white" alt="C99, no RTOS"></a>
+  <a href="https://claude.com/claude-code"><img src="https://img.shields.io/badge/built%20with-Claude%20Code-d9e1ea?style=flat-square&amp;labelColor=0b0f14&amp;logo=claude&amp;logoColor=white" alt="built with Claude Code"></a>
+  <img src="https://hits.sh/github.com/hohoanganh/ak-mcu-base.svg?style=flat-square&amp;label=visitors&amp;color=d9e1ea&amp;labelColor=0b0f14" alt="visitors">
+</p>
+
 A bare-metal firmware base for the **STM32L151CBT6** on the AK Base Kit: an event-driven kernel without an RTOS,
 a bootloader, and firmware update over UART and RS485. Rebuilt from
 [ak-base-kit-stm32l151](https://github.com/the-ak-foundation/ak-base-kit-stm32l151) by AK Foundation.
@@ -80,7 +89,7 @@ The connectors, pin by pin, from the schematic (*chân* = pin, *cầu hàn* = so
 
 - The repository is the base, **ak-mcu-base**: firmware sources in `src/`, tests in `tests/`, tools in `tools/` — start new projects here ([overview](docs/ak-mcu-base.md),
   Vietnamese). Portable (the code above the HAL never includes a chip header), unit-tested, builds with PlatformIO or
-  CMake. Current version: v1.3.10.
+  CMake. Current version: v1.3.11.
 - [`legacy/`](legacy/README.md) — the older base (v1.3.0), kept for projects already running on it. Until 7 October 2026
   it sat at the root and this base in `ak-mcu-base/`; older tags still have that layout. The repository was called `ak-base-kit-pio` until then.
 
@@ -103,4 +112,14 @@ Most of the documentation is in Vietnamese; the code and its comments are in Eng
 - [The demo, screen by screen](docs/demo-kit.md) (Vietnamese)
 - [What the new base changes](docs/so-voi-base-cu.md) (Vietnamese)
 - [Project page](https://hohoanganh.github.io/ak-mcu-base/) (Vietnamese)
+- Agent skill `ak-mcu-firmware` (Vietnamese, [Agent Skills](https://agentskills.io) format): kernel rules, memory map,
+  adding a task, review checklist. Two identical copies: [.claude/skills](.claude/skills/ak-mcu-firmware/SKILL.md) for
+  Claude Code and [.agents/skills](.agents/skills/ak-mcu-firmware/SKILL.md) for Codex and other tools; [AGENTS.md](AGENTS.md)
+  for any agent; what it changes, with an example: [docs/agent-skill.md](docs/agent-skill.md) (Vietnamese). Loaded automatically in this repo or a project exported with `tools/new_project.py`; elsewhere, copy the
+  folder into `~/.claude/skills/` or `~/.agents/skills/`.
 - [Changelog](CHANGELOG.md) (Vietnamese)
+
+## License
+
+[MIT](LICENSE). The AK kernel and the parts rebuilt from ak-base-kit-stm32l151 keep AK Foundation's copyright notice
+(also MIT). Third-party code in `third_party/` and `src/port/web/vendor/` keeps the licence stated in its folder.

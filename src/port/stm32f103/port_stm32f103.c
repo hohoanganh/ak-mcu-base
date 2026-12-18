@@ -408,6 +408,12 @@ const char* hal_board_name(void) {
 	return PORT_BOARD_NAME;
 }
 
+/* DEV_ID 0x410 = medium density. Early F103 revisions read DBGMCU_IDCODE as 0
+ * without a debugger attached (errata ES0340 2.3.2): 0 means "unknown". */
+uint32_t hal_chip_id(void) {
+	return DBGMCU->IDCODE & 0xFFFU;
+}
+
 void hal_jump_to_app(uint32_t vector_addr) {
 	port_noinit.jump_addr = vector_addr;
 	port_noinit.jump_magic = PORT_JUMP_MAGIC;

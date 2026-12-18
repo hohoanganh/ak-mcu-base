@@ -104,6 +104,7 @@ static void cmd_info(const char* args) {
 			ctrl.install_attempts, fw_err_str((fw_err_t)ctrl.last_result), ctrl.install_count,
 			ctrl.trial ? ", on trial" : "", ctrl.rolled_back ? ", rolled back" : "");
 	xprintf("reset reason %d, uptime %u ms\n", hal_reset_reason(), hal_millis());
+	xprintf("chip id 0x%03X\n", (unsigned)hal_chip_id());
 }
 
 static void cmd_verify(const char* args) {
@@ -218,6 +219,13 @@ static void cmd_crash(const char* args) {
 			memcpy(tag, &r.info, 4);
 			tag[4] = 0;
 			xprintf("  %s 0x%02X", tag, r.code);
+			/* a panic of an ak-mcu-rust program: pc = line, lr = first 4 chars of the file */
+			if (memcmp(tag, "RUST", 4) == 0 && r.pc != 0) {
+				char file[5];
+				memcpy(file, &r.lr, 4);
+				file[4] = 0;
+				xprintf(" (panic %s.. line %u)", file, (unsigned)r.pc);
+			}
 		}
 			break;
 		case CRASH_KIND_TASK_STALLED:
@@ -264,6 +272,7 @@ static const shell_cmd_t shell_cmds[] = {
 	{ "fw",		"trial state (fw confirm, fw rollback)",	cmd_fw	},
 	{ "stat",	"pools, stack, crash count",	cmd_stat	},
 	{ "crash",	"crash log (crash clear)",		cmd_crash	},
+	{ "cfg",	"settings: cfg | cfg unit|baud|format|timeout ... | cfg save | cfg reset",	cmd_cfg	},
 #if defined(APP_MODBUS_SLAVE)
 	{ "mb",		"modbus slave status",			cmd_mb		},
 #elif defined(APP_MODBUS_MASTER) || defined(APP_MODBUS_GATEWAY)
@@ -364,6 +373,13 @@ void task_console(ak_msg_t* msg) {
 		xprintf("> ");
 	}
 		break;
+
+#if defined(APP_MODBUS_MASTER) || defined(APP_MODBUS_GATEWAY)
+	case CONSOLE_SIG_MB_DONE:
+		cmd_mb_done();
+		xprintf("> ");
+		break;
+#endif
 
 	default:
 		break;

@@ -41,6 +41,16 @@ else()
 	set(SIGN_DEFS "")
 	set(SIGN_ARGS "")
 endif()
+# RAM linked by the APP: 32K on the kit (Cat.2 die), 16K on a Cat.1 chip (port_cfg.h).
+set(AK_RAM_SIZE "32K" CACHE STRING "APP RAM: 32K (kit, DEV_ID 0x429) | 16K (Cat.1, DEV_ID 0x416)")
+if(AK_RAM_SIZE STREQUAL "16K")
+	set(RAM_SIZE 0x4000)
+elseif(AK_RAM_SIZE STREQUAL "32K")
+	set(RAM_SIZE 0x8000)
+else()
+	message(FATAL_ERROR "Unknown AK_RAM_SIZE: ${AK_RAM_SIZE}")
+endif()
+message(STATUS "STM32L151 RAM: ${AK_RAM_SIZE}")
 message(STATUS "STM32L151 staging: ${AK_STAGING}, signed images: ${AK_IMAGE_SIGN} (BOOT ${BOOT_SIZE}, APP partition ${APP_PART_SIZE})")
 
 # the Ethernet chip driver only goes into the gateway build
@@ -100,6 +110,17 @@ if(AK_LTO)
 	list(APPEND MCU_FLAGS -flto)
 endif()
 
+# Worst-case stack at build time (tools/stack_report.py): GCC writes the call
+# graph of the final LTO code with every frame size, the script walks it and
+# fails the build when less than AK_STACK_MIN_MARGIN bytes of RAM stay free
+# below the deepest call chain plus nested interrupts, or on recursion.
+option(AK_STACK_REPORT "Check the worst-case stack of boot/app at link time" ON)
+set(AK_STACK_MIN_MARGIN 2048 CACHE STRING "Bytes of stack RAM that must stay unused in the worst case")
+if(AK_STACK_REPORT AND NOT AK_LTO)
+	message(WARNING "AK_STACK_REPORT needs AK_LTO (one call graph of the final code): off")
+	set(AK_STACK_REPORT OFF)
+endif()
+
 # AK Base Kit with an nRF24 module in the socket (shares SPI1 with the SPI NOR)
 option(AK_KIT_NRF24 "Hold the nRF24 CSN (PB9) high" OFF)
 # Bootloader also runs an APP without image header (raw SWD flash, debug only)
@@ -110,7 +131,7 @@ if(AK_APP STREQUAL "rc_tx" OR AK_APP STREQUAL "rc_rx" OR AK_APP STREQUAL "fc")
 endif()
 set(BOARD_DEFS PORT_KIT_NRF24_CSN=$<BOOL:${AK_KIT_NRF24}> BOOT_ALLOW_RAW_APP=$<BOOL:${AK_BOOT_ALLOW_RAW_APP}>)
 set(MCU_DEFS USE_STDPERIPH_DRIVER STM32L1XX_MD)
-set(MCU_WARN -Wall -Wextra -Wno-unused-parameter -Wshadow -Wundef -Wdouble-promotion)
+set(MCU_WARN -Wall -Wextra -Wno-unused-parameter -Wshadow -Wundef -Wdouble-promotion -Wvla)
 
 # SPL compiled once, without our warning set (vendor code).
 add_library(spl STATIC ${SPL_SRC})
@@ -132,6 +153,9 @@ endif()
 add_library(nanomodbus STATIC ${ROOT}/third_party/nanomodbus/nanomodbus.c)
 target_include_directories(nanomodbus PUBLIC ${ROOT}/third_party/nanomodbus)
 target_compile_definitions(nanomodbus PUBLIC ${MB_DEFS})
+# its own switch: a fixed regs[125] for FC 23 instead of a variable-length
+# array, so the worst-case stack is known at build time (tools/stack_report.py)
+target_compile_definitions(nanomodbus PRIVATE __STDC_NO_VLA__=1)
 target_compile_options(nanomodbus PRIVATE ${MCU_FLAGS} -Os -g -ffunction-sections -fdata-sections)
 
 function(ak_firmware name ldscript)
@@ -139,15 +163,28 @@ function(ak_firmware name ldscript)
 	add_executable(${name} ${FW_SOURCES})
 	set_target_properties(${name} PROPERTIES SUFFIX ".elf")
 	target_include_directories(${name} PRIVATE ${FW_INCS} ${BASE_INC} ${PORT_INC})
-	target_compile_definitions(${name} PRIVATE ${MCU_DEFS} ${VERSION_DEFS} ${STAGING_DEFS} ${SIGN_DEFS} ${BOARD_DEFS} ${FW_DEFS})
+	target_compile_definitions(${name} PRIVATE ${MCU_DEFS} ${VERSION_DEFS} ${STAGING_DEFS} ${SIGN_DEFS} ${BOARD_DEFS} PORT_RAM_SIZE=${RAM_SIZE}UL ${FW_DEFS})
 	target_compile_options(${name} PRIVATE ${MCU_FLAGS} -Os -g -ffunction-sections -fdata-sections ${MCU_WARN} -Werror)
 	target_link_options(${name} PRIVATE ${MCU_FLAGS}
 		-T${PORT_DIR}/${ldscript} -L${PORT_DIR} -Wl,--defsym=__app_part_size=${APP_PART_SIZE}
-		-Wl,--defsym=__boot_size=${BOOT_SIZE}
+		-Wl,--defsym=__boot_size=${BOOT_SIZE} -Wl,--defsym=__ram_size=${RAM_SIZE}
 		-nostartfiles --specs=nano.specs
 		-Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${name}.map -Wl,--print-memory-usage)
 	target_link_libraries(${name} PRIVATE spl ${SIGN_LIBS} c gcc)
 	set_target_properties(${name} PROPERTIES LINK_DEPENDS "${PORT_DIR}/${ldscript};${PORT_DIR}/sections.ld")
+	if(AK_STACK_REPORT)
+		target_link_options(${name} PRIVATE -fcallgraph-info=su)
+		# one .ci per LTO partition, named after the output: none left from an older link
+		add_custom_command(TARGET ${name} PRE_LINK
+			COMMAND ${CMAKE_COMMAND} -E rm -f ${name}.elf.ltrans0.ltrans.ci ${name}.elf.ltrans1.ltrans.ci
+				${name}.elf.ltrans2.ltrans.ci ${name}.elf.ltrans3.ltrans.ci
+			WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+		add_custom_command(TARGET ${name} POST_BUILD
+			COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/stack_report.py $<TARGET_FILE:${name}>
+				--nm ${CMAKE_NM} --min-margin ${AK_STACK_MIN_MARGIN} --glob
+				${CMAKE_CURRENT_BINARY_DIR}/${name}.elf.ltrans*.ci
+			COMMENT "${name}: worst-case stack")
+	endif()
 endfunction()
 
 ak_firmware(boot boot.ld
@@ -170,6 +207,7 @@ ak_firmware(app app.ld
 	DEFS ${VARIANT_DEFS} ${APP_KERNEL_DEFS}
 )
 target_link_libraries(app PRIVATE nanomodbus)
+ak_use_rust(app thumbv7m-none-eabi)
 # Fill header CRC/size into app.bin -> app.img, and patch .fw_header in app.elf
 # so that flashing the .elf over SWD also yields a valid image.
 add_custom_command(TARGET app POST_BUILD

@@ -7,7 +7,7 @@ Các tiện ích dưới đây nằm sẵn trong base, đã kiểm trên AK Base
 | [Tạo dự án mới](#1-tạo-dự-án-mới) | Xuất một dự án độc lập, không phụ thuộc repo base | `tools/new_project.py` |
 | [Nhật ký sự cố](#2-nhật-ký-sự-cố-crash-log) | Biết board ngoài hiện trường reset vì đâu | shell `crash` |
 | [Giám sát task](#3-giám-sát-task) | Phát hiện task treo hoặc bị bỏ đói | `app/task_system.c` |
-| [Mức dùng stack](#4-mức-dùng-stack) | Biết còn bao nhiêu RAM chưa từng dùng | shell `stat` |
+| [Mức dùng stack](#4-mức-dùng-stack) | Biết còn bao nhiêu RAM chưa từng dùng; stack xấu nhất tính lúc build | shell `stat`, `tools/stack_report.py` |
 | [Build PlatformIO](#5-build) | Build và nạp như các dự án khác | `pio run` |
 | Modbus RTU / RS485 | Slave, master, OTA qua RS485 | [modbus.md](modbus.md) |
 | Demo trên kit | Đồng hồ số, Snake, Flappy trên OLED | [demo-kit.md](demo-kit.md) |
@@ -28,6 +28,10 @@ pio run                 # app
 pio run -e boot         # bootloader
 ```
 
+- `--mb-unit 5 --mb-baud 19200 --mb-format 8E1`: mặc định Modbus lúc build của dự án (`APP_MB_UNIT_ID`, `APP_MB_BAUD`,
+  `APP_MB_FORMAT` trong `app/app.h`); từng thiết bị vẫn đổi được tại hiện trường bằng `cfg` (mục 2a). Giá trị ngoài
+  danh sách bị từ chối trước khi chép gì. Test: `tests/test_new_project.py` (xuất ra thư mục tạm, kiểm các giá trị đã
+  ghi, rồi build `test_sys` ngay trong dự án vừa xuất).
 - `--board` là tên board ghi trong header ảnh (tối đa 15 ký tự). Bootloader từ chối ảnh mang tên board khác, nên
   **mỗi dòng sản phẩm đặt một tên riêng** để không nạp nhầm firmware giữa các sản phẩm.
 - Script chép base, phần SPL/CMSIS mà build cần (`third_party/stm32l1/`), file board, và ghi `BASE_VERSION`
@@ -68,6 +72,33 @@ Kênh khác (Modbus, RF…) đọc nhật ký bằng `crash_log_count()` và `cr
 `services/sys/crash_log.h`.
 
 > Cần bootloader từ 1.2.0. Bootloader cũ hơn xoá mất thông tin HardFault trước khi app kịp đọc.
+
+## 2a. Cấu hình của sản phẩm (`services/sys/settings.c`)
+
+Một bản ghi 32 B ở cuối EEPROM (`[224,256)`): magic, version, len, tới 26 B dữ liệu của app, CRC-16. App mẫu giữ ở đó
+địa chỉ Modbus và baud RS485 (`app_cfg_t` trong `app.h`, `app_cfg.c`); dự án thêm trường vào cuối struct và tăng
+`APP_CFG_VERSION`, bản ghi cũ trong EEPROM khi đó bị bỏ qua (dùng mặc định), không phải chuyển đổi gì.
+
+```
+cfg                 modbus unit 1, baud 9600 8N1, timeout 200 ms (defaults)
+cfg unit 7          unit 7, baud 9600 8N1, timeout 200 ms (not saved yet: 'cfg save')
+cfg baud 19200
+cfg format 8E1      8N1 | 8E1 | 8O1 | 8N2
+cfg timeout 300     master / gateway: chờ trả lời 20..5000 ms
+cfg save            saved, takes effect after 'reboot'
+cfg reset           về mặc định lúc build (APP_MB_*), rồi 'cfg save'
+```
+
+`app_cfg_t` vẫn 8 byte: định dạng và thời gian chờ nằm vào ba byte dự trữ vốn luôn bằng 0, và 0 nghĩa là "mặc định"
+(8N1, `APP_MB_RESPONSE_TIMEOUT_MS`). Thiết bị đã lưu cấu hình bằng bản trước vẫn đọc được bản ghi cũ, không mất địa chỉ khi
+cập nhật firmware.
+
+Cổng RS485 được dựng một lần lúc khởi động nên giá trị mới có hiệu lực sau `reboot`; `mb` in giá trị cổng **đang**
+chạy, `cfg` in giá trị đang giữ. Master cũng đặt được qua thanh ghi 32–33 ([modbus.md](modbus.md)). Mất điện giữa lúc
+ghi: bản ghi sai CRC, lần sau lên bằng mặc định (một ô, không có bản cũ để lùi: ghi hiếm và do người vận hành làm).
+Test: `tests/test_sys.c` (EEPROM trắng 0x00 và 0xFF, lưu rồi đọc, bản ghi khác layout, bản ghi bị cắt, không đè lên
+`boot_ctrl` và nhật ký sự cố); `tests/test_sim_cfg.py` chạy lệnh `cfg` trên `ak_sim` qua ba lần khởi động (giá trị sai bị
+từ chối, cổng chỉ nhận giá trị mới sau reset, `cfg reset`).
 
 ## 2b. Log bản ghi trên flash (`services/sys/flog.c`)
 
@@ -117,6 +148,44 @@ stack: 12728 B never used, crash log: 4 record(s)
 
 Con số này giảm dần khi stack ăn sâu hơn hoặc heap lớn lên. Theo dõi nó sau khi chạy đủ các tình huống nặng nhất;
 còn dưới vài trăm byte là phải xem lại (biến cục bộ lớn, đệ quy, pool message). Hàm: `hal_stack_unused()`.
+
+### Stack xấu nhất, tính lúc build
+
+`stat` chỉ biết những gì đã chạy. Bản build STM32L151 còn tính **chặn trên** của stack trước khi nạp
+(`AK_STACK_REPORT`, mặc định bật cùng LTO): GCC ghi đồ thị lời gọi của mã cuối cùng sau LTO kèm khung stack từng hàm
+(`-fcallgraph-info=su`), `tools/stack_report.py` đi hết đồ thị đó sau mỗi lần link:
+
+```
+app: worst-case stack
+main stack (reset_handler): 1548 B
+  reset_handler 64 > task_poll_modbus 360 > ... > hal_nvm_write 32 > FLASH_WaitForLastOperation 16
+deepest functions reached through a pointer:
+   1196  task_poll_modbus
+    644  task_console
+    ...
+interrupts (+32 B frame each, all nested):
+    200  systick_handler
+     40  usart2_irq_handler
+     ...
+worst case: 1852 B
+RAM for the stack: 29640 B (_heap_start 0x20000C38 .. _estack 0x20008000), margin 27788 B
+```
+
+- **Build hỏng** khi phần dư dưới `AK_STACK_MIN_MARGIN` (mặc định 2048 B), khi có đệ quy (kể cả qua con trỏ hàm), hay
+  khi có mảng độ dài thay đổi (VLA). Trình link thì chỉ kiểm vùng stack tối thiểu 2 KB, nên một mảng cục bộ 28 KB
+  vẫn link được, còn bước này báo `margin 620 B < 2048 B` (đã thử).
+- Ngắt được tính như thể **mọi** ngắt lồng nhau cùng lúc (+32 B khung mỗi lần): chặn trên, thực tế ít tầng hơn.
+- Lời gọi qua con trỏ (handler của task, lệnh shell, màn hình demo, hook xuất ký tự, callback của nanoMODBUS…) được
+  giải theo bảng `POINTER_TARGETS` trong script: mỗi tệp nguồn có một mẫu tên hàm đích. **Thêm lời gọi qua con trỏ
+  ở tệp mới thì thêm một dòng vào bảng đó**; thiếu thì script in `pointer calls without a rule` và tạm tính như thể
+  con trỏ tới được mọi hàm bị lấy địa chỉ (có thể ra đệ quy giả).
+- Mã của base build với `-Wvla`; nanoMODBUS build với `__STDC_NO_VLA__` (công tắc có sẵn của nó: mảng cố định
+  `regs[125]` cho mã hàm 23 thay vì VLA).
+- Hàm của newlib (`memcpy`, `strcmp`…) không có số khung, tính 0 B; script liệt kê chúng.
+
+Số đo 03/11/2026 (gcc 13.2.1), stack xấu nhất / RAM còn cho stack: bootloader 1 724 / 15 624 B (bản ký 2 552); app
+base 1 852 / 29 640 B; demo 1 760 / 25 080 B; kit_tools 2 000 / 19 976 B; fc 2 092 / 27 192 B. Mọi bản dư trên
+13 KB. Trên kit, bản demo đo bằng `stat` còn 24 KB chưa dùng (30/10/2026): khớp với chặn trên.
 
 ## 5. Build
 

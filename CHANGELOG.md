@@ -13,8 +13,70 @@ Tổng hợp tính năng v1.2.0 – v1.3.0 (Modbus mới + OTA qua RS485):
   nếu thạch anh không lên), viết trên thanh ghi với header CMSIS F1 mới chép vào `third_party/stm32f1`. BOOT 12K, APP
   25K, STAGING 25K trong flash, NVM hai trang 1K cuối. Console USART2 (hoặc USART1), RS485 trên USART3 + PB12 cho
   Modbus master/slave. Ngắt của chip có tên yếu để dự án tự gắn (ADC, DMA, timer). `tools/new_project.py --port`
-  chọn port khi xuất dự án; CI build thêm port này. Bootloader 7,4 KB, app mẫu có Modbus master 15,4 KB. **Mới build
-  và qua test host, chưa chạy trên chip.**
+  chọn port khi xuất dự án; CI build thêm port này. Bootloader 7,4 KB, app mẫu Modbus master 17 KB, slave 21,9 KB (GCC 12.3).
+  **Mới build và qua test host, chưa chạy trên chip.**
+- **Định dạng khung RS485 và thời gian chờ của master trong cấu hình.** `hal_rs485_set_format()` (8N1, 8E1, 8O1, 8N2;
+  STM32: từ 9 bit khi có chẵn lẻ); `cfg format 8E1`, `cfg timeout 300`, thanh ghi slave 34. `app_cfg_t` giữ 8 byte và
+  version 1: bản ghi lưu bằng bản trước vẫn đọc được. App base +652 B flash. Test mới `tests/test_sim_cfg.py` (lệnh `cfg`
+  trên `ak_sim` qua ba lần khởi động, 21 kiểm tra), `test_modbus` kiểm định dạng tới port. **Chưa thử 8E1 trên kit.**
+- **`new_project.py --mb-unit/--mb-baud/--mb-format`:** mặc định Modbus của dự án ghi vào `app/app.h`, giá trị sai bị từ
+  chối. Test mới `tests/test_new_project.py`: tham số sai, nội dung bản xuất, rồi build `test_sys` trong chính bản xuất.
+- **CMake lấy nguồn theo thư mục** (`file(GLOB CONFIGURE_DEPENDS)`) như PlatformIO và bản web: thêm `.c` vào thư mục đã
+  có thì cả ba bản build tự nhận.
+- **Stack xấu nhất tính lúc build (`AK_STACK_REPORT`, mặc định bật).** Sau mỗi lần link bản STM32L151, GCC ghi đồ thị
+  lời gọi của mã sau LTO kèm khung từng hàm (`-fcallgraph-info=su`); `tools/stack_report.py` tính đường gọi sâu nhất từ
+  `reset_handler` (lời gọi qua con trỏ giải theo bảng `POINTER_TARGETS`) cộng mọi ngắt lồng nhau, so với RAM còn cho
+  stack lấy từ `.elf`. Build hỏng khi dư dưới `AK_STACK_MIN_MARGIN` (2048 B), khi có đệ quy hay VLA. Đã thử: mảng cục
+  bộ 28 KB → `margin 620 B` hỏng build (trình link không thấy); hàm tự gọi mình → hỏng build. 11 biến thể đều dư trên
+  13 KB (bootloader 1 724 / 15 624 B, app base 1 852 / 29 640 B, demo 1 760 / 25 080 B). nanoMODBUS build với
+  `__STDC_NO_VLA__` (bỏ VLA duy nhất trong ảnh, mã hàm 23); mã của base build với `-Wvla`. Ghi lại số đo nén OTA:
+  không đáng làm (`docs/huong-toi-uu-sau-v1.3.9.md` mục 8).
+- **Cấu hình của sản phẩm trong EEPROM (`services/sys/settings.c`, `app/app_cfg.c`).** Bản ghi 32 B ở `[224,256)`
+  (magic, version, len, data, CRC-16). App mẫu lưu địa chỉ Modbus và baud: shell `cfg` (`cfg unit 7`, `cfg baud
+  19200`, `cfg save`, `cfg reset`), slave có thanh ghi 32–33 để master đặt địa chỉ từ xa; có hiệu lực sau reset. Bản
+  ghi khác version/len hay bị cắt → mặc định. `test_sys` mới (55 kiểm tra), thử trên `ak_sim` qua ba lần khởi động.
+  App base +1 988 B flash (dịch vụ vài trăm byte, phần lớn là lệnh shell và chuỗi), +16 B RAM. **Chưa thử trên kit.**
+- **Modbus master và gateway không chặn.** `mb_master_send()` gửi rồi trả về, `mb_master_poll()` nhặt câu trả lời (đủ
+  khung khi đường dây im 3,5 ký tự, hết giờ tính từ lúc yêu cầu ra hết), kết quả báo bằng callback → message
+  (`CONSOLE_SIG_MB_DONE` cho lệnh `mb read`/`mb write`). Gateway bóc MBAP và chuyển tiếp PDU thô: mọi mã hàm đi qua,
+  slave im lặng trả `0x0B` (trước là `0x04`), socket vẫn được đọc trong lúc chờ slave. Cả hai bỏ nanoMODBUS (chỉ slave
+  còn dùng): app master −512 B flash, gateway −4 564 B flash, −152 B RAM. API cũ `mb_master_read_holding()`… (chặn
+  tới 200 ms trong handler) bỏ. `test_modbus`: test master viết lại theo kiểu send/poll/done, thêm quảng bá, FC 16,
+  trả lời sai unit/mã hàm/CRC; test gateway kiểm mỗi `poll` không làm đồng hồ ảo nhích. **Chưa thử trên kit.**
+- **Lệnh `crash` đọc được panic của bài Rust (ak-mcu-rust).** `ak-kit` ghi panic, HardFault, watchdog vào cùng nhật ký sự
+  cố (`crash_log.c`, cùng định dạng, kiểm từng byte bằng ảnh mẫu do chính `crash_log.c` sinh). Bản ghi thẻ `RUST` in thêm
+  tệp và dòng: `fatal  RUST 0x01 (panic main.. line 34)`. +76 B flash. Đã thử trong `ak_sim`; chưa thử trên kit.
+- **Tách yêu cầu Modbus bằng Rust (`AK_RUST_MODBUS` / PlatformIO `rust_modbus`, mặc định tắt).** Slave gọi
+  `ak_rs_mb_tach()` của `libak_ffi.a` (crate `ak-modbus` của `hohoanganh/ak-mcu-rust`) thay `nmbs_server_poll()`;
+  callback thanh ghi, OTA vẫn là C. App slave STM32 −3 452 B flash (server của nanoMODBUS không còn được link),
+  +148 B RAM; demo −3 200 B. `test_modbus` thêm `test_slave_bad_requests` và `test_slave_random_requests` (20 000 yêu cầu
+  ngẫu nhiên, câu trả lời phải giống nanoMODBUS từng byte), chạy cho cả hai bản. Bốn chỗ cố ý khác (theo đặc tả):
+  `docs/modbus.md`. CMake: `ak_use_rust_proto()` đổi tên `ak_use_rust()`; CI job `rust-proto` đổi tên `rust`, bật cả hai
+  tuỳ chọn, build thêm app slave. **Chưa chạy trên kit**; PlatformIO chưa build thử (máy không có `pio`).
+- **Tách khung `fw_proto` bằng Rust (`AK_RUST_PROTO` / PlatformIO `rust_proto`, mặc định tắt).** App gọi
+  `ak_rs_proto_feed()` của `libak_ffi.a` (repo `hohoanganh/ak-mcu-rust`, crate `ak-ffi`) thay máy trạng thái C; phần sau
+  khung vẫn là C, bootloader giữ bản C. Rust panic → `FATAL("RS", 1)`. Demo +312 B flash, +272 B RAM (`libc` link trước
+  `libak_ffi`, `__aeabi_memcpy*` trỏ về newlib — không thì +2,9 KB vì Rust mang `memcpy` riêng). Trên kit: nạp qua COM,
+  shell vẫn nhận lệnh, OTA 58 KB qua bộ tách khung Rust. CI job `rust-proto`: `make test` 13/13 và demo STM32 với Rust.
+
+## ak-mcu-base v1.3.11 — 30/10/2026
+
+App **1.3.11**, bootloader **1.4.0**. App mặc định dùng RAM 32K nên **phải nạp bootloader 1.4.0 bằng ST-Link trước**:
+bootloader 1.3.0 thấy stack của app ở `0x20008000` là vector hỏng, cài lại bản BACKUP (đã thử trên kit: không treo).
+
+- **RAM 32K (`ram_size_kb` / `AK_RAM_SIZE`, mặc định 32).** Chip STM32L151CB của kit là loại Cat.2 (DEV_ID `0x429`),
+  có 32K RAM; base trước đây khai 16K, con số sót lại từ kit 2.1 (L151C8T6) khi nâng cấp chip. Chip Cat.1 (`0x416`,
+  16K) thì build `ram_size_kb = 16`. Bootloader luôn link 16K nên khởi
+  động trên mọi chip; build 32K thì nó nhận app có stack tới `0x20008000`, nhưng từ chối nếu chip báo Cat.1 (thay vì
+  để app treo cứng ngay lần push đầu tiên). Lệnh `info` in `chip id`: số `0x000` nghĩa là không đọc được mã chip khi
+  không có debugger (errata của nhiều dòng STM32) — khi đó bootloader tin giá trị lúc build. Bootloader và app phải
+  build cùng giá trị. Đã build 10 bản PlatformIO (16K) và boot + demo ở 32K (`_estack` `0x20008000`), `make test`
+  13/13. **Trên kit (30/10/2026):** ghi/đọc qua SWD `0x20003FF0` và `0x20007FF0` giữ hai giá trị khác nhau (32K thật,
+  không lặp địa chỉ); bản demo 32K: stack chưa dùng 24 408 B (16K: 8 024 B), chạy khối 3D + mê cung + tự chơi 60 s
+  không sự cố; `info` in `chip id 0x429`. Bootloader 16K + app 32K: `app: bad vector table` → tự quay về bản BACKUP,
+  không treo. Gỡ dây CLK/DIO rồi tắt bật nguồn: `reset reason 1`, `chip id 0x429` — firmware tự đọc được mã chip khi
+  không có debugger, nên chốt chặn "chip Cat.1 thì từ chối app 32K" dùng được.
+
 - **App Android nạp firmware qua USB OTG (`tools/android/`).** Cắm bộ USB-UART (CH340, CP210x, FTDI, PL2303, cổng COM
   ảo của ST-LINK/V2-1) vào điện thoại: xem thông tin board, nạp `.img`, xác nhận, quay lui, vào bootloader, reset, và gõ
   lệnh console. Giao thức `fw_proto` chuyển từ `tools/ak_fw.py` sang Kotlin thuần (`proto/`), có các ca của

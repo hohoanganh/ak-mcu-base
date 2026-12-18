@@ -60,7 +60,15 @@ void usart3_irq_handler(void) {
 	}
 }
 
+static uint8_t format = HAL_RS485_8N1;
+
+void hal_rs485_set_format(uint8_t f) {
+	format = f <= HAL_RS485_8N2 ? f : HAL_RS485_8N1;
+}
+
 void hal_rs485_init(uint32_t baudrate) {
+	uint32_t cr1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
+
 	RCC->APB2ENR |= RCC_APB2ENR_IOPBEN | RCC_APB2ENR_AFIOEN;
 	if (PORT_RS485_DIR_GPIO == GPIOA) {
 		RCC->APB2ENR |= RCC_APB2ENR_IOPAEN;
@@ -78,8 +86,12 @@ void hal_rs485_init(uint32_t baudrate) {
 	port_gpio_mode(GPIOB, 11, PORT_GPIO_IN_PULL);
 
 	USART3->CR1 = 0;
-	USART3->CR2 = 0;
+	USART3->CR2 = (format == HAL_RS485_8N2) ? USART_CR2_STOP_1 : 0;	/* 2 stop bits */
 	USART3->CR3 = 0;
+	if (format == HAL_RS485_8E1 || format == HAL_RS485_8O1) {
+		/* 8 data bits + parity = a 9-bit word; DR keeps the data in bits 0..7 */
+		cr1 |= USART_CR1_M | USART_CR1_PCE | (format == HAL_RS485_8O1 ? USART_CR1_PS : 0);
+	}
 	USART3->BRR = (port_apb1_hz() + baudrate / 2U) / baudrate;
 
 	rx_head = rx_tail = 0;
@@ -91,7 +103,7 @@ void hal_rs485_init(uint32_t baudrate) {
 	NVIC_SetPriority(USART3_IRQn, 2);
 	NVIC_EnableIRQ(USART3_IRQn);
 
-	USART3->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
+	USART3->CR1 = cr1;
 }
 
 int hal_rs485_getc(void) {

@@ -1,6 +1,6 @@
 # Host port: unit tests + ak_sim simulator
 set(HOST_DIR ${SRC}/port/host)
-set(HOST_WARN -Wall -Wextra -Wno-unused-parameter -Werror)
+set(HOST_WARN -Wall -Wextra -Wno-unused-parameter -Wvla -Werror)
 
 enable_testing()
 
@@ -45,6 +45,7 @@ add_executable(test_fw
 target_include_directories(test_fw PRIVATE ${ROOT}/tests ${BASE_INC} ${HOST_DIR})
 target_compile_definitions(test_fw PRIVATE AK_SIM ${VERSION_DEFS} FW_IMAGE_SIGN=1)
 target_link_libraries(test_fw PRIVATE p256m_host)
+ak_use_rust(test_fw x86_64-unknown-linux-gnu)
 target_compile_options(test_fw PRIVATE ${HOST_WARN} -fsanitize=address,undefined -g)
 target_link_options(test_fw PRIVATE -fsanitize=address,undefined)
 add_test(NAME fw COMMAND test_fw)
@@ -97,9 +98,22 @@ target_compile_options(test_boot_aux PRIVATE ${HOST_WARN} -fsanitize=address,und
 target_link_options(test_boot_aux PRIVATE -fsanitize=address,undefined)
 add_test(NAME boot_aux COMMAND test_boot_aux)
 
+# --- services/sys: the settings record in NVM ---
+add_executable(test_sys
+	${ROOT}/tests/test_sys.c
+	${COMMON_SRC} ${SYS_SRC} ${SRC}/services/fw/boot_ctrl.c
+	${HOST_DIR}/port_host.c
+)
+target_include_directories(test_sys PRIVATE ${ROOT}/tests ${BASE_INC} ${HOST_DIR})
+target_compile_definitions(test_sys PRIVATE AK_SIM ${VERSION_DEFS})
+target_compile_options(test_sys PRIVATE ${HOST_WARN} -fsanitize=address,undefined -g)
+target_link_options(test_sys PRIVATE -fsanitize=address,undefined)
+add_test(NAME sys COMMAND test_sys)
+
 # --- Modbus services (vendor library built without our warning set) ---
 add_library(nanomodbus_host STATIC ${ROOT}/third_party/nanomodbus/nanomodbus.c)
 target_include_directories(nanomodbus_host PUBLIC ${ROOT}/third_party/nanomodbus)
+target_compile_definitions(nanomodbus_host PRIVATE __STDC_NO_VLA__=1)
 target_compile_options(nanomodbus_host PRIVATE -w -g)
 
 add_executable(test_modbus
@@ -112,6 +126,7 @@ target_compile_definitions(test_modbus PRIVATE AK_SIM ${VERSION_DEFS})
 target_compile_options(test_modbus PRIVATE ${HOST_WARN} -fsanitize=address,undefined -g)
 target_link_options(test_modbus PRIVATE -fsanitize=address,undefined)
 target_link_libraries(test_modbus PRIVATE nanomodbus_host)
+ak_use_rust(test_modbus x86_64-unknown-linux-gnu)
 add_test(NAME modbus COMMAND test_modbus)
 
 # --- kit demo: screens and game logic, with the kit emulated in the test ---
@@ -139,6 +154,7 @@ add_executable(ak_sim
 target_include_directories(ak_sim PRIVATE ${SRC}/app ${BASE_INC} ${MB_INC} ${HOST_DIR})
 target_compile_definitions(ak_sim PRIVATE AK_SIM ${VERSION_DEFS} APP_MODBUS_SLAVE)
 target_link_libraries(ak_sim PRIVATE nanomodbus_host)
+ak_use_rust(ak_sim x86_64-unknown-linux-gnu)
 target_compile_options(ak_sim PRIVATE ${HOST_WARN} -g)
 
 # --- end-to-end: tools/ak_fw.py flashes ak_sim over pipes ---
@@ -155,6 +171,15 @@ if(Python3_FOUND)
 		COMMAND ${Python3_EXECUTABLE} ${ROOT}/tests/test_ak_fw.py --tools ${ROOT}/tools)
 	add_test(NAME sim_ota
 		COMMAND ${Python3_EXECUTABLE} ${ROOT}/tests/test_sim_ota.py
+			--sim $<TARGET_FILE:ak_sim> --tools ${ROOT}/tools
+			--workdir ${CMAKE_CURRENT_BINARY_DIR})
+	# tools/new_project.py: arguments, what the export holds, and that it builds alone
+	add_test(NAME new_project
+		COMMAND ${Python3_EXECUTABLE} ${ROOT}/tests/test_new_project.py --tools ${ROOT}/tools
+			--workdir ${CMAKE_CURRENT_BINARY_DIR} --cmake ${CMAKE_COMMAND})
+	# product settings: shell 'cfg', kept in the simulated EEPROM across restarts
+	add_test(NAME sim_cfg
+		COMMAND ${Python3_EXECUTABLE} ${ROOT}/tests/test_sim_cfg.py
 			--sim $<TARGET_FILE:ak_sim> --tools ${ROOT}/tools
 			--workdir ${CMAKE_CURRENT_BINARY_DIR})
 endif()

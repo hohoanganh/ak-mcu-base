@@ -7,13 +7,17 @@
 </p>
 
 <p align="center">
-  <a href="https://hohoanganh.github.io/ak-mcu-base/play/"><img src="https://img.shields.io/badge/%E2%96%B6%20CH%E1%BA%A0Y%20TH%E1%BB%AC%20NGAY-tr%C3%AAn%20tr%C3%ACnh%20duy%E1%BB%87t-a8ff3e?style=for-the-badge&labelColor=0b0f14" alt="Chạy thử firmware ngay trên trình duyệt"></a>
-  <a href="https://hohoanganh.github.io/ak-mcu-base/play/pong.html"><img src="https://img.shields.io/badge/HAI%20KIT-ch%C6%A1i%20Pong%20qua%20RS485-d9e1ea?style=for-the-badge&labelColor=0b0f14" alt="Hai kit chơi Pong qua RS485"></a>
+  <a href="https://hohoanganh.github.io/ak-mcu-base/play/"><img src="https://img.shields.io/badge/%E2%96%B6%20RUN%20IT-in%20your%20browser-a8ff3e?style=for-the-badge&labelColor=0b0f14" alt="Run the firmware in your browser"></a>
+  <a href="https://hohoanganh.github.io/ak-mcu-base/play/pong.html"><img src="https://img.shields.io/badge/TWO%20KITS-play%20Pong%20over%20RS485-d9e1ea?style=for-the-badge&labelColor=0b0f14" alt="Two kits play Pong over RS485"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/hohoanganh/ak-mcu-base/actions/workflows/ak-mcu-base.yml"><img src="https://github.com/hohoanganh/ak-mcu-base/actions/workflows/ak-mcu-base.yml/badge.svg" alt="CI"></a>
-  <img src="https://hits.sh/github.com/hohoanganh/ak-mcu-base.svg?style=flat-square&label=Repo%20Traffic&color=007ec6" alt="Repo Traffic">
+  <a href="https://github.com/hohoanganh/ak-mcu-base/actions/workflows/ak-mcu-base.yml"><img src="https://img.shields.io/github/actions/workflow/status/hohoanganh/ak-mcu-base/ak-mcu-base.yml?branch=main&amp;label=CI&amp;logo=githubactions&amp;logoColor=white&amp;style=flat-square&amp;labelColor=0b0f14" alt="CI"></a>
+  <a href="https://github.com/hohoanganh/ak-mcu-base/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-d9e1ea?style=flat-square&amp;labelColor=0b0f14" alt="license MIT"></a>
+  <a href="https://github.com/hohoanganh/ak-mcu-base/blob/main/docs/ak-mcu-base.md"><img src="https://img.shields.io/badge/chip-STM32L151-d9e1ea?style=flat-square&amp;labelColor=0b0f14&amp;logo=stmicroelectronics&amp;logoColor=white" alt="chip STM32L151"></a>
+  <a href="https://github.com/hohoanganh/ak-mcu-base/blob/main/docs/ak-mcu-base.md"><img src="https://img.shields.io/badge/C99-no%20RTOS-d9e1ea?style=flat-square&amp;labelColor=0b0f14&amp;logo=c&amp;logoColor=white" alt="C99, no RTOS"></a>
+  <a href="https://claude.com/claude-code"><img src="https://img.shields.io/badge/built%20with-Claude%20Code-d9e1ea?style=flat-square&amp;labelColor=0b0f14&amp;logo=claude&amp;logoColor=white" alt="built with Claude Code"></a>
+  <img src="https://hits.sh/github.com/hohoanganh/ak-mcu-base.svg?style=flat-square&amp;label=visitors&amp;color=d9e1ea&amp;labelColor=0b0f14" alt="visitors">
 </p>
 
 Nền firmware bare-metal cho **STM32L151CBT6** (AK Base Kit): kernel AK hướng sự kiện không cần RTOS, bootloader có quay lui,
@@ -119,6 +123,7 @@ File `.img` và `.bin` của mọi bản: [Releases](https://github.com/hohoanga
 | Phương án dùng base làm tay điều khiển drone và FC cho drone chổi than cỡ nhỏ | [docs/drone-ak-mcu.md](docs/drone-ak-mcu.md) |
 | Biết bản nào sửa lỗi gì | [CHANGELOG.md](CHANGELOG.md) |
 | Cho AI assistant tra tài liệu kernel AK | [docs/ak-mcp-docs-server.md](docs/ak-mcp-docs-server.md) — repo có sẵn [.mcp.json](.mcp.json) |
+| Cho AI agent biết luật của kernel AK, bản đồ bộ nhớ, cách thêm task, checklist review | skill `ak-mcu-firmware` theo chuẩn Agent Skills: [.claude/skills](.claude/skills/ak-mcu-firmware/SKILL.md) cho Claude Code, [.agents/skills](.agents/skills/ak-mcu-firmware/SKILL.md) cho Codex và công cụ khác; [AGENTS.md](AGENTS.md) cho mọi agent. Skill giúp gì, so với không có: [docs/agent-skill.md](docs/agent-skill.md). Mở repo (hoặc dự án xuất bằng `new_project.py`) là tự có. Dùng ở dự án khác: chép thư mục skill vào `~/.claude/skills/` hoặc `~/.agents/skills/` |
 
 ## Cấu trúc thư mục
 
@@ -153,7 +158,7 @@ Trong tài liệu và chú thích mã, đường dẫn kiểu `port/stm32l151`, 
 
 | | Base này (gốc repo) | [`legacy/`](legacy/README.md) — base cũ |
 |---|---|---|
-| Phiên bản | **v1.3.10**, bootloader 1.3.0 | **v1.3.0**, bootloader 0.0.3 |
+| Phiên bản | **v1.3.11**, bootloader 1.4.0 | **v1.3.0**, bootloader 0.0.3 |
 | Dùng khi | Dự án mới: OTA an toàn khi mất điện, có unit test, dễ chuyển sang chip khác | Dự án đang chạy trên nó; cần driver có sẵn (EEPROM ngoài, nRF24, lớp Arduino…) |
 | Mức hoàn thiện | Kernel, bootloader, OTA, Modbus RTU, nhật ký sự cố, demo trên kit; driver khác tự viết thêm | Đầy đủ, đã dùng cho sản phẩm |
 | Build | PlatformIO hoặc CMake | PlatformIO (`cd legacy`) |
@@ -168,3 +173,8 @@ So sánh chi tiết, kèm những gì base mới còn thiếu: **[xem trang so s
   (AK Embedded Base Kit, GaoKong), bản build bằng Makefile.
 - Mô hình PlatformIO (build ngoài repo, script cờ biên dịch, tự chép release) rút từ một dự án sản phẩm
   trước đó, không công khai.
+
+## Giấy phép
+
+[MIT](LICENSE). Kernel AK và phần dựng lại từ ak-base-kit-stm32l151 giữ thông báo bản quyền của AK Foundation (cũng MIT).
+Mã bên thứ ba trong `third_party/` và `src/port/web/vendor/` theo giấy phép riêng ghi trong thư mục của chúng.

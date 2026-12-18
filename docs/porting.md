@@ -29,7 +29,8 @@ ISR), `ak_port_millis`, `ak_port_fatal` (không trả về), `ak_port_idle`.
 
 **`hal_flash.h`** — `hal_flash_info/erase/write/read` theo partition BOOT / APP / STAGING.
 
-**`hal_rs485.h`** (chỉ khi có Modbus) — `hal_rs485_init/getc/write/rx_bytes`, và cho slave không chặn:
+**`hal_rs485.h`** (chỉ khi có Modbus) — `hal_rs485_init/getc/write/rx_bytes`, `hal_rs485_set_format` (8N1, 8E1,
+8O1, 8N2 cho lần `init` sau; port chỉ có 8N1 thì ghi nhận rồi bỏ qua), và cho slave không chặn:
 `hal_rs485_send` (bắt đầu gửi rồi trả về, nhả chân hướng sau bit stop cuối), `hal_rs485_tx_busy`,
 `hal_rs485_rx_idle_ms` (ms từ byte nhận cuối, ghi trong ngắt RX). Port không có ngắt TX thì `send` có thể gửi
 chờ như `write` và `tx_busy` luôn trả 0.
@@ -125,8 +126,11 @@ Cortex-M3, chạy 72 MHz từ thạch anh 8 MHz × 9; thạch anh không lên th
 
 Ngắt của chip có tên yếu (`dma1_ch1_irq_handler`, `adc1_2_irq_handler`, `tim2_irq_handler`…) trong `startup.c`: dự án
 viết hàm cùng tên là vector trỏ vào. `port_f103.h` cho dự án dùng `port_gpio_mode()` và tần số bus (`port_apb1_hz()`,
-`port_apb2_hz()`; ADC = APB2 / 6). Port này không có bản PlatformIO, chỉ CMake. Dự án mới: `tools/new_project.py
+`port_apb2_hz()`; ADC = APB2 / 6). Port này không có bản PlatformIO, chỉ CMake. `hal_rs485_set_format()` (8N1, 8E1, 8O1, 8N2) và `hal_chip_id()`
+(DEV_ID 0x410; chip F103 đời đầu đọc ra 0 khi không cắm debugger) có như port L151. Dự án mới: `tools/new_project.py
 <thư mục> --port stm32f103 --board <tên>`.
 
-Kích thước khi build bằng arm-none-eabi-gcc 10.3 (18/12/2026): bootloader 7,4 KB, app mẫu có Modbus master 15,4 KB
-(của 25K); `.data` + `.bss` khoảng 3 KB của 20K RAM. **Mới build, chưa chạy trên chip thật hay Renode.**
+Kích thước khi build bằng arm-none-eabi-gcc 12.3 (18/12/2026): bootloader 7,4 KB, app mẫu Modbus master 17 KB,
+Modbus slave 21,9 KB (của 25K); stack xấu nhất của app 1,2 KB (`tools/stack_report.py`, cần GCC ≥ 11: bản 10.3 không
+xuất call graph khi LTO, build bằng nó thì thêm `-DAK_STACK_REPORT=OFF`). **Mới build, chưa chạy trên chip thật hay
+Renode.**

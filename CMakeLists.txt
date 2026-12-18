@@ -22,7 +22,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
 # App version: edit here or pass -DAPP_VERSION=1.2.3
-set(APP_VERSION "1.3.10" CACHE STRING "App version major.minor.patch")
+set(APP_VERSION "1.3.11" CACHE STRING "App version major.minor.patch")
 set(APP_BUILD "0" CACHE STRING "Build number (incremented by CI)")
 set(BOOT_VERSION "1.4.0" CACHE STRING "Bootloader version")
 
@@ -41,33 +41,54 @@ set(SRC ${ROOT}/src)
 # ------------------------------------------------------------------------------
 # Chip-independent components
 # ------------------------------------------------------------------------------
-set(KERNEL_SRC
-	${SRC}/kernel/src/fsm.c
-	${SRC}/kernel/src/tsm.c
-	${SRC}/kernel/src/message.c
-	${SRC}/kernel/src/task.c
-	${SRC}/kernel/src/timer.c
-)
+# Sources by folder, as PlatformIO (build_src_filter) and port/web/build.py take
+# them: a new .c file in one of these folders is in every build, nothing to list.
+file(GLOB KERNEL_SRC CONFIGURE_DEPENDS ${SRC}/kernel/src/*.c)
 
-set(COMMON_SRC
-	${SRC}/common/xprintf.c
-	${SRC}/common/crc.c
-	${SRC}/common/ak_log.c
-	${SRC}/common/sha256.c
-)
+file(GLOB COMMON_SRC CONFIGURE_DEPENDS ${SRC}/common/*.c)
 
-set(FW_SRC
-	${SRC}/services/fw/fw_image.c
-	${SRC}/services/fw/fw_update.c
-	${SRC}/services/fw/fw_proto.c
-	${SRC}/services/fw/boot_ctrl.c
-	${SRC}/services/fw/fw_pubkey.c
-)
+file(GLOB FW_SRC CONFIGURE_DEPENDS ${SRC}/services/fw/*.c)
 
-set(SYS_SRC
-	${SRC}/services/sys/crash_log.c
-	${SRC}/services/sys/flog.c
-)
+# Rust modules of ak-mcu-rust (crate ak-ffi -> libak_ffi.a), checked out at AK_RUST_DIR;
+# need cargo. The bootloader keeps C.
+#   AK_RUST_PROTO : the app splits fw_proto frames with Rust (fw_proto.c keeps the C one)
+#   AK_RUST_MODBUS: the Modbus slave splits requests with Rust instead of nmbs_server_poll()
+# The port calls ak_use_rust(<target> <rust target triple>) on the app-side targets.
+option(AK_RUST_PROTO "App splits fw_proto frames with Rust (ak-mcu-rust, crate ak-ffi)" OFF)
+option(AK_RUST_MODBUS "Modbus slave splits requests with Rust (ak-mcu-rust, crate ak-ffi)" OFF)
+set(AK_RUST_DIR "${ROOT}/../ak-mcu-rust" CACHE PATH "Checkout of github.com/hohoanganh/ak-mcu-rust")
+function(ak_use_rust tgt rust_target)
+	if(NOT AK_RUST_PROTO AND NOT AK_RUST_MODBUS)
+		return()
+	endif()
+	if(NOT EXISTS ${AK_RUST_DIR}/ak-ffi/Cargo.toml)
+		message(FATAL_ERROR "AK_RUST_PROTO/AK_RUST_MODBUS=ON but no ak-mcu-rust at ${AK_RUST_DIR} (-DAK_RUST_DIR=...)")
+	endif()
+	find_program(CARGO cargo HINTS $ENV{HOME}/.cargo/bin $ENV{CARGO_HOME}/bin)
+	if(NOT CARGO)
+		message(FATAL_ERROR "AK_RUST_PROTO/AK_RUST_MODBUS=ON but cargo not found")
+	endif()
+	set(lib ${AK_RUST_DIR}/target/${rust_target}/release/libak_ffi.a)
+	if(NOT TARGET ak_ffi_${rust_target})
+		add_custom_target(ak_ffi_${rust_target}
+			COMMAND ${CARGO} build --release -p ak-ffi --target ${rust_target}
+			WORKING_DIRECTORY ${AK_RUST_DIR}
+			BYPRODUCTS ${lib}
+			COMMENT "cargo build -p ak-ffi --target ${rust_target}")
+	endif()
+	add_dependencies(${tgt} ak_ffi_${rust_target})
+	if(AK_RUST_PROTO)
+		target_compile_definitions(${tgt} PRIVATE AK_RUST_PROTO=1)
+	endif()
+	if(AK_RUST_MODBUS)
+		target_compile_definitions(${tgt} PRIVATE AK_RUST_MODBUS=1)
+	endif()
+	target_include_directories(${tgt} PRIVATE ${AK_RUST_DIR}/ak-ffi/include)
+	# libc first: memcpy/memmove from the C library, not the bigger Rust copies
+	target_link_libraries(${tgt} PRIVATE c ${lib})
+endfunction()
+
+file(GLOB SYS_SRC CONFIGURE_DEPENDS ${SRC}/services/sys/*.c)
 
 # Signed images: bootloader and app refuse images not signed with the key in
 # src/services/fw/fw_pubkey.c (see fw_sign.h). AK_SIGN_KEY signs app.img.
@@ -77,22 +98,18 @@ set(P256M_SRC ${ROOT}/third_party/p256-m/p256-m.c)
 set(P256M_INC ${ROOT}/third_party/p256-m)
 
 # Modbus on RS485: slave | master | gateway | none (role of the sample app);
-# gateway = Modbus TCP server on the Ethernet chip (hal_tcp) forwarding to RS485
+# gateway = Modbus TCP server on the Ethernet chip (hal_tcp) forwarding to RS485.
+# nanoMODBUS serves the slave only (unless AK_RUST_MODBUS); master and gateway
+# are mb_master.c / mb_gateway.c, no library
 set(AK_MODBUS "slave" CACHE STRING "Modbus role of the app: slave | master | gateway | none")
-set(MB_SRC
-	${SRC}/services/modbus/mb_port.c
-	${SRC}/services/modbus/mb_slave.c
-	${SRC}/services/modbus/mb_ota.c
-	${SRC}/services/modbus/mb_master.c
-	${SRC}/services/modbus/mb_gateway.c
-)
+file(GLOB MB_SRC CONFIGURE_DEPENDS ${SRC}/services/modbus/*.c)
 set(MB_INC ${SRC}/services/modbus ${ROOT}/third_party/nanomodbus)
 if(AK_MODBUS STREQUAL "slave")
 	set(MB_DEFS APP_MODBUS_SLAVE NMBS_CLIENT_DISABLED NMBS_STRERROR_DISABLED)
 elseif(AK_MODBUS STREQUAL "master")
-	set(MB_DEFS APP_MODBUS_MASTER NMBS_SERVER_DISABLED NMBS_STRERROR_DISABLED)
+	set(MB_DEFS APP_MODBUS_MASTER NMBS_SERVER_DISABLED NMBS_CLIENT_DISABLED NMBS_STRERROR_DISABLED)
 elseif(AK_MODBUS STREQUAL "gateway")
-	set(MB_DEFS APP_MODBUS_GATEWAY NMBS_STRERROR_DISABLED)
+	set(MB_DEFS APP_MODBUS_GATEWAY NMBS_SERVER_DISABLED NMBS_CLIENT_DISABLED NMBS_STRERROR_DISABLED)
 elseif(AK_MODBUS STREQUAL "none")
 	set(MB_DEFS "")
 else()
@@ -144,19 +161,9 @@ endif()
 # A project that wants them removes this (message.h default: 8).
 set(APP_KERNEL_DEFS AK_DYNAMIC_MSG_POOL_SIZE=0)
 
-set(BOOT_SRC
-	${SRC}/boot/boot_core.c
-	${SRC}/boot/boot_main.c
-)
+file(GLOB BOOT_SRC CONFIGURE_DEPENDS ${SRC}/boot/*.c)
 
-set(APP_SRC
-	${SRC}/app/main.c
-	${SRC}/app/task_list.c
-	${SRC}/app/task_system.c
-	${SRC}/app/task_console.c
-	${SRC}/app/task_fw.c
-	${SRC}/app/task_modbus.c
-)
+file(GLOB APP_SRC CONFIGURE_DEPENDS ${SRC}/app/*.c)
 
 set(BASE_INC
 	${SRC}/kernel/inc

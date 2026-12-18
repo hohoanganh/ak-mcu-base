@@ -129,6 +129,15 @@ static void test_slave_read(void) {
 
 	setup_slave(0);
 	CHECK_EQ(host_rs485_baud(), 9600);
+	CHECK_EQ(host_rs485_format(), HAL_RS485_8N1);
+	/* the format set before init reaches the port, and stays for the next init */
+	hal_rs485_set_format(HAL_RS485_8E1);
+	CHECK_EQ(mb_slave_init(1, 19200, &map), 0);
+	CHECK_EQ(host_rs485_format(), HAL_RS485_8E1);
+	CHECK_EQ(host_rs485_baud(), 19200);
+	hal_rs485_set_format(99);					/* unknown: 8N1 */
+	CHECK_EQ(host_rs485_format(), HAL_RS485_8N1);
+	CHECK_EQ(mb_slave_init(1, 9600, &map), 0);
 	CHECK_EQ(nmbs_read_holding_registers(&peer, 0, 3, r), NMBS_ERROR_NONE);
 	CHECK_EQ(r[0], 0x0102);
 	CHECK_EQ(r[2], 777);
@@ -255,6 +264,189 @@ static void test_slave_other_unit(void) {
 	make_client(2);		/* request for unit 2: unit 1 stays silent */
 	CHECK_EQ(nmbs_read_holding_registers(&peer, 0, 1, r), NMBS_ERROR_TIMEOUT);
 	CHECK_EQ(mb_slave_request_count(), 0);
+}
+
+/* one raw request on the bus, t3.5 of silence, then the answer (0 = none) */
+static uint32_t raw_request(const uint8_t* head, uint32_t n, uint8_t bad_crc, uint8_t* rsp) {
+	uint8_t f[32];
+	uint16_t crc;
+
+	memcpy(f, head, n);
+	crc = rtu_crc(f, n);
+	f[n] = (uint8_t)crc ^ (bad_crc ? 0x01 : 0x00);
+	f[n + 1] = (uint8_t)(crc >> 8);
+	host_rs485_inject(f, n + 2);
+	host_advance_ms(5);
+	mb_slave_poll();
+	while (hal_rs485_tx_busy()) {
+		host_advance_ms(1);
+	}
+	return host_rs485_take_tx(rsp, 32);
+}
+
+/* edge cases both frame splitters (nanoMODBUS, and Rust with AK_RUST_MODBUS) must
+ * answer the same way */
+static void test_slave_bad_requests(void) {
+	static const uint8_t qty0[] = { 1, 3, 0, 0, 0, 0 };				/* quantity 0 */
+	static const uint8_t qty126[] = { 1, 4, 0, 0, 0, 126 };			/* quantity > 125 */
+	static const uint8_t wrap[] = { 1, 3, 0xFF, 0xFF, 0, 2 };		/* past 0xFFFF */
+	static const uint8_t fc5[] = { 1, 5, 0, 0, 0xFF, 0 };			/* not supported */
+	static const uint8_t bytes[] = { 1, 16, 0, 100, 0, 2, 2, 0, 1 };	/* 2 bytes for 2 registers */
+	static const uint8_t bcast[] = { 0, 6, 0, 101, 0, 77 };			/* broadcast write */
+	uint8_t rsp[32];
+
+	setup_slave(0);
+	CHECK_EQ(raw_request(qty0, sizeof(qty0), 0, rsp), 5);
+	CHECK_EQ(rsp[1], 0x83);
+	CHECK_EQ(rsp[2], NMBS_EXCEPTION_ILLEGAL_DATA_VALUE);
+	CHECK_EQ(raw_request(qty126, sizeof(qty126), 0, rsp), 5);
+	CHECK_EQ(rsp[1], 0x84);
+	CHECK_EQ(rsp[2], NMBS_EXCEPTION_ILLEGAL_DATA_VALUE);
+	CHECK_EQ(raw_request(wrap, sizeof(wrap), 0, rsp), 5);
+	CHECK_EQ(rsp[2], NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS);
+	CHECK_EQ(raw_request(fc5, sizeof(fc5), 0, rsp), 5);
+	CHECK_EQ(rsp[1], 0x85);
+	CHECK_EQ(rsp[2], NMBS_EXCEPTION_ILLEGAL_FUNCTION);
+	CHECK_EQ(raw_request(bytes, sizeof(bytes), 0, rsp), 5);
+	CHECK_EQ(rsp[1], 0x90);
+	CHECK_EQ(rsp[2], NMBS_EXCEPTION_ILLEGAL_DATA_VALUE);
+	CHECK_EQ(rtu_crc(rsp, 5), 0);
+	/* function 16 with an odd byte count: the spec says exception 03. nanoMODBUS reads
+	 * the frame one byte short, finds a bad CRC and stays silent */
+	{
+		static const uint8_t odd[] = { 1, 16, 0, 100, 0, 1, 3, 0, 1, 2 };
+#if defined(AK_RUST_MODBUS)
+		CHECK_EQ(raw_request(odd, sizeof(odd), 0, rsp), 5);
+		CHECK_EQ(rsp[2], NMBS_EXCEPTION_ILLEGAL_DATA_VALUE);
+#else
+		CHECK_EQ(raw_request(odd, sizeof(odd), 0, rsp), 0);
+#endif
+		CHECK_EQ(setpoint_regs[0], 10);
+	}
+	/* bad CRC: silence, nothing written */
+	CHECK_EQ(raw_request(qty0, sizeof(qty0), 1, rsp), 0);
+	CHECK_EQ(raw_request(bcast, sizeof(bcast), 1, rsp), 0);
+	CHECK_EQ(setpoint_regs[1], 20);
+	/* broadcast: done, not answered */
+	CHECK_EQ(raw_request(bcast, sizeof(bcast), 0, rsp), 0);
+	CHECK_EQ(setpoint_regs[1], 77);
+	CHECK_EQ(write_calls, 1);
+}
+
+/* Random requests, every byte of every answer folded into a CRC-32. The constant is
+ * what nanoMODBUS answers; a build with AK_RUST_MODBUS must give the same, frame for
+ * frame. Left out on purpose (the Rust splitter follows the Modbus spec there, see
+ * docs/modbus.md): bytes after the end of a frame, an unknown function code with a
+ * bad CRC, function 01/02 with a bad quantity, function 16 with an odd byte count
+ * (test_slave_bad_requests); and other units (tested above). */
+#define RANDOM_REQUESTS			(20000)
+#define RANDOM_REQUESTS_DIGEST	(0x75694FC2UL)
+
+static uint32_t rnd_state;
+
+static uint32_t rnd(void) {
+	rnd_state = rnd_state * 1103515245UL + 12345UL;
+	return rnd_state >> 8;
+}
+
+static uint16_t rnd_address(void) {
+	switch (rnd() % 4) {
+	case 0:  return (uint16_t)(rnd() % 8);
+	case 1:  return (uint16_t)(95 + rnd() % 10);
+	case 2:  return (uint16_t)(0xFFFF - rnd() % 130);		/* runs past 0xFFFF */
+	default: return (uint16_t)(rnd() % 300);
+	}
+}
+
+static uint16_t rnd_quantity(uint16_t max) {
+	switch (rnd() % 4) {
+	case 0:  return 0;
+	case 1:  return (uint16_t)(1 + rnd() % 3);
+	case 2:  return (uint16_t)(max - 1 + rnd() % 3);		/* max - 1 .. max + 1 */
+	default: return (uint16_t)(rnd() % (max + 5U));
+	}
+}
+
+static void put16(uint8_t* p, uint16_t v) {
+	p[0] = (uint8_t)(v >> 8);
+	p[1] = (uint8_t)v;
+}
+
+static void test_slave_random_requests(void) {
+	static const uint8_t fcs[] = { 3, 4, 6, 16, 16, 1, 2, 5 };
+	uint8_t f[300], rsp[300];
+	uint32_t digest = CRC32_INIT;
+	uint32_t n, answered = 0;
+	uint16_t crc, q, nb;
+
+	setup_slave(0);
+	rnd_state = 1;
+	for (uint32_t i = 0; i < RANDOM_REQUESTS; i++) {
+		f[0] = (rnd() % 8 == 0) ? 0 : 1;			/* broadcast or us */
+		f[1] = fcs[rnd() % sizeof(fcs)];
+		put16(f + 2, rnd_address());
+		switch (f[1]) {
+		case 3:
+		case 4:
+			put16(f + 4, rnd_quantity(125));
+			n = 6;
+			break;
+		case 1:
+		case 2:		/* unsupported, valid quantity: exception 01 */
+			put16(f + 2, (uint16_t)(rnd() % 1000));
+			put16(f + 4, (uint16_t)(1 + rnd() % 100));
+			n = 6;
+			break;
+		case 16:
+			q = rnd_quantity(123);
+			switch (rnd() % 5) {
+			case 0:  nb = (uint16_t)(2U * q + 2U); break;
+			case 1:  nb = 0; break;
+			case 2:  nb = (uint16_t)(rnd() % 256); break;		/* up to 255 (> 246) */
+			default: nb = (uint16_t)(2U * q); break;
+			}
+			nb &= ~1U;		/* odd: the two splitters differ, see above */
+			if (nb > 254) {
+				nb = 254;
+			}
+			put16(f + 4, q);
+			f[6] = (uint8_t)nb;
+			for (uint32_t k = 0; k < nb; k++) {
+				f[7 + k] = (uint8_t)rnd();
+			}
+			n = 7U + nb;
+			break;
+		default:	/* 5 and 6: address + value */
+			put16(f + 4, (uint16_t)rnd());
+			n = 6;
+			break;
+		}
+		crc = rtu_crc(f, n);
+		f[n] = (uint8_t)crc;
+		f[n + 1] = (uint8_t)(crc >> 8);
+		if (rnd() % 10 == 0) {
+			f[n + (rnd() % 2)] ^= (uint8_t)(1U << (rnd() % 8));	/* bad CRC */
+		}
+		host_rs485_inject(f, n + 2);
+		host_advance_ms(5);
+		mb_slave_poll();
+		while (hal_rs485_tx_busy()) {
+			host_advance_ms(1);
+		}
+		n = host_rs485_take_tx(rsp, sizeof(rsp));
+		answered += (n != 0);
+		digest = crc32_update(digest, &n, sizeof(n));
+		digest = crc32_update(digest, rsp, n);
+		host_advance_ms(25);		/* nothing left half-read */
+		mb_slave_poll();
+		CHECK_EQ(host_rs485_take_tx(rsp, sizeof(rsp)), 0);
+	}
+	digest = crc32_update(digest, setpoint_regs, sizeof(setpoint_regs));
+	digest = crc32_update(digest, &write_calls, sizeof(write_calls));
+	printf("    %u requests, %u answered, digest 0x%08lX\n", RANDOM_REQUESTS, (unsigned)answered,
+		   (unsigned long)digest);
+	CHECK(answered > RANDOM_REQUESTS / 2);
+	CHECK_EQ(digest, RANDOM_REQUESTS_DIGEST);
 }
 
 /*----------------------------------------------------------------------------
@@ -476,6 +668,8 @@ static nmbs_error far_write(uint16_t address, uint16_t value, uint8_t unit_id, v
 	return NMBS_ERROR_NONE;
 }
 
+static nmbs_error far_write_multi(uint16_t address, uint16_t quantity, const uint16_t* regs, uint8_t unit_id, void* arg);
+
 static void setup_master(void) {
 	nmbs_platform_conf conf;
 	nmbs_callbacks cb;
@@ -487,6 +681,7 @@ static void setup_master(void) {
 	nmbs_callbacks_create(&cb);
 	cb.read_holding_registers = far_read;
 	cb.write_single_register = far_write;
+	cb.write_multiple_registers = far_write_multi;
 	nmbs_server_create(&peer, 5, &conf, &cb);
 	nmbs_set_read_timeout(&peer, 0);
 	nmbs_set_byte_timeout(&peer, 0);
@@ -495,32 +690,160 @@ static void setup_master(void) {
 	CHECK_EQ(mb_master_init(19200, 50), MB_OK);
 }
 
+/* the bus, one virtual ms at a time, until the master has its result */
+static uint8_t master_done_flag;
+static uint32_t master_done_calls;
+
+static void master_done(void) {
+	master_done_flag = 1;
+	master_done_calls++;
+}
+
+static const mb_result_t* master_run(void) {
+	for (uint32_t i = 0; i < 1000 && !master_done_flag; i++) {
+		if (!peer_silent) {
+			nmbs_server_poll(&peer);
+		}
+		mb_master_poll();
+		host_advance_ms(1);
+	}
+	CHECK(master_done_flag);
+	master_done_flag = 0;
+	return mb_master_result();
+}
+
+/* one request through send() -> poll() -> done(): the whole round trip */
+static int master_read(uint8_t unit, uint16_t address, uint16_t quantity, uint16_t* out) {
+	uint8_t pdu[MB_PDU_MAX];
+	uint8_t n = mb_pdu_read(pdu, 3, address, quantity);
+	const mb_result_t* r;
+	int err;
+
+	if (n == 0) {
+		return MB_ERR_ARG;
+	}
+	err = mb_master_send(unit, pdu, n, master_done);
+	if (err != MB_OK) {
+		return err;
+	}
+	r = master_run();
+	if (r->err != MB_OK) {
+		return r->err;
+	}
+	return mb_result_regs(r, out, quantity) == (int)quantity ? MB_OK : MB_ERR_BAD_RESPONSE;
+}
+
+static int master_write(uint8_t unit, uint16_t address, uint16_t value) {
+	uint8_t pdu[MB_PDU_MAX];
+	uint8_t n = mb_pdu_write_single(pdu, address, value);
+	int err = mb_master_send(unit, pdu, n, master_done);
+
+	return err != MB_OK ? err : master_run()->err;
+}
+
 static void test_master(void) {
+	uint8_t pdu[MB_PDU_MAX];
 	uint16_t r[4];
-	uint32_t t0;
+	uint16_t w[2] = { 0x0102, 0x0304 };
+	uint32_t t0, t;
 
 	setup_master();
+	master_done_flag = 0;
+	master_done_calls = 0;
 	CHECK_EQ(host_rs485_baud(), 19200);
-	CHECK_EQ(mb_master_read_holding(5, 0, 4, r), MB_OK);
+	CHECK_EQ(master_read(5, 0, 4, r), MB_OK);
 	CHECK_EQ(r[0], 11);
 	CHECK_EQ(r[3], 44);
-	CHECK_EQ(mb_master_write_single(5, 2, 99), MB_OK);
+	CHECK_EQ(master_write(5, 2, 99), MB_OK);
 	CHECK_EQ(far_regs[2], 99);
 	/* the slave's exception code comes back as a positive value */
-	CHECK_EQ(mb_master_read_holding(5, 3, 2, r), 2);
+	CHECK_EQ(master_read(5, 3, 2, r), 2);
 	CHECK(strcmp(mb_err_str(2), "exception 2: illegal data address") == 0);
+	CHECK_EQ(master_done_calls, 3);
 
-	/* nobody answers: gives up after the response timeout, not later */
+	/* send() returns at once; the request is on the wire, the master busy */
+	t0 = hal_millis();
+	CHECK_EQ(mb_master_send(5, pdu, mb_pdu_read(pdu, 3, 0, 1), master_done), MB_OK);
+	CHECK_EQ(hal_millis(), t0);
+	CHECK(mb_master_busy());
+	CHECK(hal_rs485_tx_busy());
+	CHECK_EQ(mb_master_send(5, pdu, 5, master_done), MB_ERR_BUSY);	/* one at a time */
+	CHECK_EQ(mb_master_result()->err, MB_ERR_BUSY);
+	/* every poll returns at once too */
+	t = hal_millis();
+	mb_master_poll();
+	CHECK_EQ(hal_millis(), t);
+	CHECK_EQ(master_run()->err, MB_OK);
+	CHECK(!mb_master_busy());
+	CHECK_EQ(mb_result_regs(mb_master_result(), r, 4), 1);
+	CHECK_EQ(r[0], 11);
+
+	/* nobody answers: gives up after the response timeout (counted from the
+	 * end of the request), not later */
 	peer_silent = 1;
 	t0 = hal_millis();
-	CHECK_EQ(mb_master_read_holding(5, 0, 1, r), MB_ERR_TIMEOUT);
+	CHECK_EQ(master_read(5, 0, 1, r), MB_ERR_TIMEOUT);
 	CHECK(hal_millis() - t0 >= 50 && hal_millis() - t0 < 80);
 
 	/* a late answer to that request must not be taken for the next one */
 	peer_silent = 0;
 	nmbs_server_poll(&peer);
-	CHECK_EQ(mb_master_read_holding(5, 1, 1, r), MB_OK);
+	CHECK_EQ(master_read(5, 1, 1, r), MB_OK);
 	CHECK_EQ(r[0], 22);
+
+	/* FC 16 through the builder; broadcast: done right after the frame, no answer */
+	CHECK_EQ(mb_master_send(5, pdu, mb_pdu_write_multiple(pdu, 0, 2, w), master_done), MB_OK);
+	CHECK_EQ(master_run()->err, MB_OK);
+	CHECK_EQ(far_regs[0], 0x0102);
+	CHECK_EQ(far_regs[1], 0x0304);
+	peer_silent = 1;
+	t0 = hal_millis();
+	CHECK_EQ(mb_master_send(0, pdu, mb_pdu_write_single(pdu, 3, 7), master_done), MB_OK);
+	CHECK_EQ(master_run()->err, MB_OK);
+	CHECK_EQ(mb_master_result()->len, 0);
+	CHECK(hal_millis() - t0 < 20);
+	peer_silent = 0;
+	while (hal_rs485_tx_busy()) {
+		host_advance_ms(1);
+	}
+	host_rs485_take_tx(pdu, sizeof(pdu));	/* the slave never saw the broadcast */
+
+	/* an answer from another unit, a wrong function code, a bad CRC: errors, not data */
+	{
+		uint8_t bad[8];
+		uint16_t crc;
+
+		CHECK_EQ(mb_master_send(5, pdu, mb_pdu_read(pdu, 3, 0, 1), master_done), MB_OK);
+		host_rs485_take_tx(bad, sizeof(bad));		/* nobody sees the request */
+		bad[0] = 6; bad[1] = 3; bad[2] = 2; bad[3] = 0; bad[4] = 11;
+		crc = rtu_crc(bad, 5);
+		bad[5] = (uint8_t)crc;
+		bad[6] = (uint8_t)(crc >> 8);
+		host_rs485_inject(bad, 7);
+		CHECK_EQ(master_run()->err, MB_ERR_UNIT_ID);
+
+		CHECK_EQ(mb_master_send(5, pdu, mb_pdu_read(pdu, 3, 0, 1), master_done), MB_OK);
+		host_rs485_take_tx(bad, sizeof(bad));
+		bad[0] = 5; bad[1] = 4;
+		crc = rtu_crc(bad, 5);
+		bad[5] = (uint8_t)crc;
+		bad[6] = (uint8_t)(crc >> 8);
+		host_rs485_inject(bad, 7);
+		CHECK_EQ(master_run()->err, MB_ERR_BAD_RESPONSE);
+
+		CHECK_EQ(mb_master_send(5, pdu, mb_pdu_read(pdu, 3, 0, 1), master_done), MB_OK);
+		host_rs485_take_tx(bad, sizeof(bad));
+		bad[1] = 3;
+		bad[6] ^= 0x01;
+		host_rs485_inject(bad, 7);
+		CHECK_EQ(master_run()->err, MB_ERR_CRC);
+	}
+	/* bad arguments never reach the bus */
+	CHECK_EQ(mb_pdu_read(pdu, 3, 0, 126), 0);
+	CHECK_EQ(mb_pdu_read(pdu, 3, 0xFFFF, 2), 0);
+	CHECK_EQ(mb_pdu_write_multiple(pdu, 0, 124, w), 0);
+	CHECK_EQ(mb_master_send(248, pdu, 5, master_done), MB_ERR_ARG);
+	CHECK_EQ(mb_master_send(5, pdu, 0, master_done), MB_ERR_ARG);
 	peer_is_server = 0;
 }
 
@@ -588,8 +911,24 @@ static uint32_t tcp_request(uint16_t tid, uint8_t unit, const uint8_t* pdu, uint
 	frame[6] = unit;
 	memcpy(&frame[7], pdu, pdu_len);
 	host_tcp_inject(frame, 7U + pdu_len);
-	mb_gateway_poll();
-	return host_tcp_take_tx(resp, max);
+	/* the gateway and its master never wait: run the bus until the answer is out */
+	for (uint32_t i = 0; i < 1000; i++) {
+		uint32_t t = hal_millis();
+		uint32_t n;
+
+		mb_gateway_poll();
+		mb_master_poll();
+		CHECK_EQ(hal_millis(), t);
+		n = host_tcp_take_tx(resp, max);
+		if (n) {
+			return n;
+		}
+		if (!peer_silent) {
+			nmbs_server_poll(&peer);
+		}
+		host_advance_ms(1);
+	}
+	return 0;
 }
 
 static void test_gateway(void) {
@@ -653,7 +992,7 @@ static void test_gateway(void) {
 		CHECK_EQ(resp[7], 0x83);
 		CHECK_EQ(resp[8], 2);
 	}
-	/* a function the gateway does not forward: exception 1 */
+	/* any function code goes through; this slave has no coils: its exception 1 comes back */
 	{
 		const uint8_t pdu[] = { 0x01, 0x00, 0x00, 0x00, 0x08 };
 		n = tcp_request(6, 5, pdu, sizeof(pdu), resp, sizeof(resp));
@@ -661,7 +1000,8 @@ static void test_gateway(void) {
 		CHECK_EQ(resp[7], 0x81);
 		CHECK_EQ(resp[8], 1);
 	}
-	/* nobody answers on RS485: exception 4, after the master's timeout */
+	/* nobody answers on RS485: exception 0x0B (gateway target failed to
+	 * respond), after the master's timeout */
 	{
 		const uint8_t pdu[] = { 0x03, 0x00, 0x00, 0x00, 0x01 };
 		uint32_t t0 = hal_millis();
@@ -670,7 +1010,7 @@ static void test_gateway(void) {
 		peer_silent = 0;
 		CHECK_EQ(n, 7 + 2);
 		CHECK_EQ(resp[7], 0x83);
-		CHECK_EQ(resp[8], 4);
+		CHECK_EQ(resp[8], 0x0B);
 		CHECK(hal_millis() - t0 >= 50 && hal_millis() - t0 < 100);
 		/* the slave wakes up and answers the stale request: the gateway's
 		 * master must not take that for the answer to its next one */
@@ -682,9 +1022,9 @@ static void test_gateway(void) {
 		n = tcp_request(8, 6, pdu, sizeof(pdu), resp, sizeof(resp));
 		CHECK_EQ(n, 7 + 2);
 		CHECK_EQ(resp[6], 6);
-		CHECK_EQ(resp[8], 4);
+		CHECK_EQ(resp[8], 0x0B);
 	}
-	CHECK_EQ(mb_gateway_error_count(), 3);
+	CHECK_EQ(mb_gateway_error_count(), 4);		/* every exception that went back, including the slave's */
 
 	/* the client goes away mid-frame: the gateway drops the socket and takes
 	 * the next client */
@@ -708,6 +1048,9 @@ static void test_gateway(void) {
 		host_tcp_inject(head, sizeof(head));
 		mb_gateway_poll();
 		CHECK_EQ(host_tcp_take_tx(resp, sizeof(resp)), 0);
+		host_advance_ms(MB_GW_BYTE_TIMEOUT_MS + 10);
+		mb_gateway_poll();							/* nothing more came: dropped */
+		CHECK_EQ(host_tcp_take_tx(resp, sizeof(resp)), 0);
 		n = tcp_request(11, 5, pdu, sizeof(pdu), resp, sizeof(resp));
 		CHECK_EQ(n, 7 + 2 + 2);
 		CHECK_EQ((resp[9] << 8) | resp[10], 0x1234);
@@ -728,7 +1071,7 @@ static void test_gateway_no_chip(void) {
 	mb_gateway_poll();
 	CHECK_EQ(host_tcp_port(), 0);
 	CHECK_EQ(host_tcp_connect(), -1);
-	CHECK_EQ(mb_master_read_holding(5, 1, 1, r), MB_OK);
+	CHECK_EQ(master_read(5, 1, 1, r), MB_OK);
 	CHECK_EQ(r[0], 22);
 	host_tcp_set_present(1);
 	peer_is_server = 0;
@@ -740,6 +1083,8 @@ TT_MAIN_BEGIN("test_modbus")
 	RUN_TEST(test_slave_waits_for_frame_end);
 	RUN_TEST(test_slave_answer_does_not_block);
 	RUN_TEST(test_slave_other_unit);
+	RUN_TEST(test_slave_bad_requests);
+	RUN_TEST(test_slave_random_requests);
 	RUN_TEST(test_ota_full_flow);
 	RUN_TEST(test_ota_rejects);
 	RUN_TEST(test_ota_bad_image);

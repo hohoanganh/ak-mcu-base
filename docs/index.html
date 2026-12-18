@@ -248,7 +248,7 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
       Có sẵn bootloader, cập nhật firmware không cần ST-Link, và build bằng một lệnh.
       <strong>Kit trên trang này đang chạy thật</strong>: đó là chính mã C của firmware, biên dịch sang WebAssembly.</p>
     <div class="badges">
-      <span class="badge ok">ak-mcu-base v1.3.10</span>
+      <span class="badge ok">ak-mcu-base v1.3.11</span>
       <span class="badge">base cũ v1.3.0</span>
       <span class="badge">PlatformIO · CMake</span>
       <span class="badge">OTA RS485 / UART</span>
@@ -304,7 +304,7 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
     </div>
 
     <div class="grid c4 reveal" style="margin-top:16px">
-      <div class="cell"><div class="stat">128K</div><div class="stat-label">Flash trong · RAM 16K · 32 MHz</div></div>
+      <div class="cell"><div class="stat">128K</div><div class="stat-label">Flash trong · RAM 32K · 32 MHz</div></div>
       <div class="cell"><div class="stat">116K</div><div class="stat-label">Dành cho app (staging ở flash SPI ngoài)</div></div>
       <div class="cell"><div class="stat">≈ 78 s</div><div class="stat-label">OTA ảnh 58 KB qua RS485 @ 9600 baud (đo trên board)</div></div>
       <div class="cell"><div class="stat">6.504</div><div class="stat-label">Điểm cắt điện đã test ở ak-mcu-base (giả lập)</div></div>
@@ -473,7 +473,7 @@ task_t app_task_table[] = {
 <!-- ============ 05 AK-MCU-BASE ============ -->
 <section id="mcu-base">
   <div class="wrap">
-    <h2 class="reveal"><span class="num">05</span>ak-mcu-base <span class="badge ok" style="vertical-align:middle;margin-left:6px">v1.3.10</span></h2>
+    <h2 class="reveal"><span class="num">05</span>ak-mcu-base <span class="badge ok" style="vertical-align:middle;margin-left:6px">v1.3.11</span></h2>
     <p class="sub reveal">Kernel AK, bootloader và OTA viết <strong>một lần</strong>, chạy trên mọi chip có port. Code phía trên lớp HAL
       không include header của chip. Port <strong>host</strong> chạy unit test và giả lập cả bootloader lẫn app ngay trên máy tính, không cần board.</p>
 
