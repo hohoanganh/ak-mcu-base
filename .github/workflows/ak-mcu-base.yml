@@ -69,6 +69,12 @@ jobs:
           pip install cryptography
           python3 tools/ak_sign.py devkey
           make stm32-all
+      - name: Build the STM32F103 port (64K, internal staging, Modbus master)
+        run: |
+          make stm32f1
+          ls -l build/stm32f103/boot.bin build/stm32f103/app.img
+          s=$(stat -c %s build/stm32f103/boot.bin); echo "stm32f103/boot.bin: $s B"
+          [ "$s" -le 10240 ] || { echo "F103 bootloader over the 10240 B budget"; exit 1; }
       - name: Size budget
         run: |
           cd build

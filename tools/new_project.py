@@ -90,6 +90,9 @@ def main(argv=None):
     ap.add_argument("--board", help="board name stored in the image header, max 15 chars "
                                     "(default: keep the base's name). Images built for another "
                                     "board name are refused by the bootloader.")
+    ap.add_argument("--port", default="stm32l151", choices=["stm32l151", "stm32g071", "stm32f103"],
+                    help="chip port the project builds for; --board is written into its port_cfg.h "
+                         "(default stm32l151). stm32f103 builds with CMake only: make stm32f1")
     a = ap.parse_args(argv)
 
     dest = os.path.abspath(a.dest)
@@ -106,7 +109,7 @@ def main(argv=None):
     # platformio.ini and port.cmake already point at them
     n = copy_base(dest)
     if a.board:
-        edit(os.path.join(dest, "src", "port", "stm32l151", "port_cfg.h"), [
+        edit(os.path.join(dest, "src", "port", a.port, "port_cfg.h"), [
             (r'^(#define PORT_BOARD_NAME\s+)"[^"]*"', r'\1"%s"' % a.board),
         ])
 
@@ -115,12 +118,17 @@ def main(argv=None):
         f.write("base: ak-mcu-base %s\n" % ver)
         f.write("source: https://github.com/hohoanganh/ak-mcu-base \n")
         f.write("exported: %s\n" % time.strftime("%Y-%m-%d"))
+        f.write("port: %s\n" % a.port)
         if a.board:
             f.write("board name: %s\n" % a.board)
 
     print("exported %d files (base + vendor SPL/CMSIS) to %s" % (n, dest))
     print("base version: " + ver)
-    print("next: cd \"%s\" && pio run        (bootloader: pio run -e boot)" % dest)
+    if a.port == "stm32l151":
+        print("next: cd \"%s\" && pio run        (bootloader: pio run -e boot)" % dest)
+    else:
+        print("next: cmake -S \"%s\" -B <build> -DAK_PORT=%s -DCMAKE_TOOLCHAIN_FILE=src/port/stm32l151/arm-none-eabi.cmake"
+              % (dest, a.port))
     return 0
 
 

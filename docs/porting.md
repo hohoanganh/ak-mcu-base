@@ -1,7 +1,8 @@
 # Port ak-mcu-base sang chip mới
 
-Code phía trên HAL (kernel, services, boot, app) không đổi. Hai port chip đang có: `port/stm32l151` (AK Base Kit,
-SPL) và `port/stm32g071` (NUCLEO-G071RB, viết thẳng trên thanh ghi với header CMSIS, không HAL/LL) — port thứ hai
+Code phía trên HAL (kernel, services, boot, app) không đổi. Ba port chip đang có: `port/stm32l151` (AK Base Kit,
+SPL), `port/stm32g071` (NUCLEO-G071RB) và `port/stm32f103` (STM32F103C8, 64K), hai port sau viết thẳng trên thanh
+ghi với header CMSIS, không HAL/LL — port thứ hai
 là bằng chứng lớp HAL đủ tổng quát: **không sửa một dòng nào** phía trên HAL. Một port gồm:
 
 | File | Nội dung |
@@ -103,3 +104,29 @@ Hai điều phải biết khi đưa firmware này vào Renode:
   đè lên vùng APP. Đã sửa cho cả hai port (`sections.ld`), file `.bin`/`.img` không đổi một byte.
 - Renode mô hình flash controller theo STM32F4, nên ghi flash (OTA, NVM) **chưa chạy** trong giả lập; đường
   boot → app → shell không ghi flash nên chạy đủ.
+
+## Port thứ ba: STM32F103C8 (64K)
+
+`port/stm32f103/`, build bằng `make stm32f1` (`-DAK_PORT=stm32f103 -DAK_MODBUS=master`; `slave`, `none` cũng được).
+Cortex-M3, chạy 72 MHz từ thạch anh 8 MHz × 9; thạch anh không lên thì tự chạy HSI/2 × 16 = 64 MHz
+(`port_clock_from_hse()` cho biết đang chạy nguồn nào). Viết theo cùng khuôn port G071, khác ở:
+
+| Việc | STM32G071 | STM32F103 |
+|---|---|---|
+| Thư viện chip | `third_party/stm32g0` | `third_party/stm32f1` (`core_cm3.h` lấy ở `third_party/stm32l1/CMSIS/Include`) |
+| Flash | trang 2K, ghi double word | trang 1K, ghi half word (16 bit), xoá về 0xFF |
+| Bản đồ | BOOT 12K · APP 56K · STAGING 56K · NVM 4K | BOOT 12K `0x08000000` · APP 25K `0x08003000` · STAGING 25K `0x08009400` · NVM 2K `0x0800F800` (2 trang) |
+| NVM | hai trang, ghi cả bản ghi một lượt | hai trang, ghi dữ liệu trước, `[seq][~seq]` sau cùng: mất điện giữa chừng thì trang cũ vẫn là NVM |
+| Console | USART2 | `PORT_CONSOLE_USART` 1 (PA9/PA10) hoặc 2 (PA2/PA3, mặc định) |
+| RS485 / Modbus | chưa có | USART3 PB10/PB11, chân hướng PB12 (`rs485.c`, cùng logic port L151) |
+| LED | PA5 | PB9 mặc định (`port_cfg.h`) |
+| JTAG | — | tắt JTAG giữ SWD trong `hal_init()`: PB3, PB4, PA15 thành GPIO |
+| HardFault | PC/LR | PC/LR/CFSR như port L151 |
+
+Ngắt của chip có tên yếu (`dma1_ch1_irq_handler`, `adc1_2_irq_handler`, `tim2_irq_handler`…) trong `startup.c`: dự án
+viết hàm cùng tên là vector trỏ vào. `port_f103.h` cho dự án dùng `port_gpio_mode()` và tần số bus (`port_apb1_hz()`,
+`port_apb2_hz()`; ADC = APB2 / 6). Port này không có bản PlatformIO, chỉ CMake. Dự án mới: `tools/new_project.py
+<thư mục> --port stm32f103 --board <tên>`.
+
+Kích thước khi build bằng arm-none-eabi-gcc 10.3 (18/12/2026): bootloader 7,4 KB, app mẫu có Modbus master 15,4 KB
+(của 25K); `.data` + `.bss` khoảng 3 KB của 20K RAM. **Mới build, chưa chạy trên chip thật hay Renode.**

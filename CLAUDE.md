@@ -30,10 +30,10 @@ src/            mã nguồn firmware
   boot/         bootloader, không phụ thuộc chip
   app/          app mẫu: task_system, task_console, task_fw, task_modbus  ← dự án viết task ở đây
   demo/         demo trên AK Base Kit: task_ui, scr_*.c, gfx, music, video
-  port/         stm32l151 (chip) · stm32g071 (chip thứ hai, chạy trong Renode) · host (máy tính, ak_sim) · web (WebAssembly)
+  port/         stm32l151 (chip) · stm32g071 (chip thứ hai, chạy trong Renode) · stm32f103 (64K, chỉ CMake) · host (máy tính, ak_sim) · web (WebAssembly)
 tests/          test_kernel, test_fw, test_modbus, test_demo (C) · test_ak_fw.py, test_sim_ota.py · renode/ (STM32G071)
 tools/          ak_fw.py, ak_mb.py, mkimage.py, new_project.py, ak_screen.py, tool sinh sơ đồ
-third_party/    nanomodbus, p256-m (ECDSA), stm32l1 (SPL + CMSIS), stm32g0 (CMSIS). Mã của bên khác: không sửa
+third_party/    nanomodbus, p256-m (ECDSA), stm32l1 (SPL + CMSIS), stm32g0 (CMSIS), stm32f1 (CMSIS). Mã của bên khác: không sửa
 docs/           tài liệu, và trang web GitHub Pages (index.html, play/, kit/)
 legacy/         base cũ
 ```
@@ -55,6 +55,7 @@ pio run -e remote                                  # kit 2.1 (64K): tay điều 
 make stm32-all                                     # mọi bản STM32L151 bằng CMake như CI: stm32, -internal, -sign,
                                                    # -gateway, -mbmaster, -demo, -kit-tools, -remote, -rc-tx, -rc-rx, -fc
 make stm32g0 renode                                # port STM32G071, rồi chạy trong Renode (tests/renode)
+make stm32f1                                       # port STM32F103C8 (64K), Modbus master
 
 # bản chạy trên trình duyệt, ghi vào docs/play/ (cần Emscripten)
 python src/port/web/build.py

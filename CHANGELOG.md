@@ -9,6 +9,12 @@ Tổng hợp tính năng v1.2.0 – v1.3.0 (Modbus mới + OTA qua RS485):
 
 ## Chưa phát hành
 
+- **Port STM32F103C8 (`port/stm32f103`, `make stm32f1`).** 64K flash, 20K RAM, 72 MHz từ thạch anh 8 MHz (64 MHz HSI
+  nếu thạch anh không lên), viết trên thanh ghi với header CMSIS F1 mới chép vào `third_party/stm32f1`. BOOT 12K, APP
+  25K, STAGING 25K trong flash, NVM hai trang 1K cuối. Console USART2 (hoặc USART1), RS485 trên USART3 + PB12 cho
+  Modbus master/slave. Ngắt của chip có tên yếu để dự án tự gắn (ADC, DMA, timer). `tools/new_project.py --port`
+  chọn port khi xuất dự án; CI build thêm port này. Bootloader 7,4 KB, app mẫu có Modbus master 15,4 KB. **Mới build
+  và qua test host, chưa chạy trên chip.**
 - **App Android nạp firmware qua USB OTG (`tools/android/`).** Cắm bộ USB-UART (CH340, CP210x, FTDI, PL2303, cổng COM
   ảo của ST-LINK/V2-1) vào điện thoại: xem thông tin board, nạp `.img`, xác nhận, quay lui, vào bootloader, reset, và gõ
   lệnh console. Giao thức `fw_proto` chuyển từ `tools/ak_fw.py` sang Kotlin thuần (`proto/`), có các ca của

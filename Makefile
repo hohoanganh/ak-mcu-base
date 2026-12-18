@@ -16,6 +16,7 @@
 #   make stm32-fc         rc_rx + flight controller on the bench (env fc, P2)
 #   make stm32-all        every STM32L151 build above, as CI builds them
 #   make stm32g0          boot + app for STM32G071RB (NUCLEO-G071RB)
+#   make stm32f1          boot + app for STM32F103C8 (64K, Modbus master on USART3)
 #   make renode           run the STM32G071 build in the Renode emulator (tests/renode)
 #   make clean
 
@@ -23,7 +24,7 @@ BUILD_HOST  := build/host
 BUILD_STM32 := build/stm32l151
 
 .PHONY: all host test test-fast sim stm32 stm32-gateway stm32-sign stm32-internal stm32-mbmaster stm32-demo \
-	stm32-kit-tools stm32-remote stm32-rc-tx stm32-rc-rx stm32-fc stm32-all stm32g0 renode clean
+	stm32-kit-tools stm32-remote stm32-rc-tx stm32-rc-rx stm32-fc stm32-all stm32g0 stm32f1 renode clean
 
 all: test stm32
 
@@ -56,6 +57,10 @@ stm32-sign:
 stm32g0:
 	cmake -S . -B build/stm32g071 -DAK_PORT=stm32g071 -DAK_MODBUS=none -DCMAKE_TOOLCHAIN_FILE=src/port/stm32l151/arm-none-eabi.cmake
 	cmake --build build/stm32g071 -j
+
+stm32f1:
+	cmake -S . -B build/stm32f103 -DAK_PORT=stm32f103 -DAK_MODBUS=master -DCMAKE_TOOLCHAIN_FILE=src/port/stm32l151/arm-none-eabi.cmake
+	cmake --build build/stm32f103 -j
 
 # Renode (https://renode.io): RENODE_TEST = path to renode-test of a portable
 # release; results land in build/renode
