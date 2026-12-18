@@ -329,6 +329,12 @@ void hal_init(void) {
 	RCC->APB2ENR |= RCC_APB2ENR_AFIOEN;
 	AFIO->MAPR = (AFIO->MAPR & ~AFIO_MAPR_SWJ_CFG) | AFIO_MAPR_SWJ_CFG_JTAGDISABLE;
 
+	/* Keep HCLK running in Sleep: the idle loop sits in WFI between ticks,
+	 * and on F1 HCLK stops there (DBG_SLEEP = 0), so a probe cannot reach
+	 * memory on a running board (ST-Link: DEV_TARGET_CMD_ERR in hot plug,
+	 * "cannot connect to access port 0"). Costs nothing on a powered board. */
+	DBGMCU->CR |= DBGMCU_CR_DBG_SLEEP;
+
 	/* LED: push-pull output */
 	RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN;
 	hal_led_set(0);						/* the level for "off" before the pin drives */

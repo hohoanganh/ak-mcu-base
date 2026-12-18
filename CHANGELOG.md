@@ -9,6 +9,10 @@ Tổng hợp tính năng v1.2.0 – v1.3.0 (Modbus mới + OTA qua RS485):
 
 ## Chưa phát hành
 
+- **Port STM32F103: bật `DBGMCU_CR.DBG_SLEEP` lúc khởi động.** Vòng chờ của kernel ngủ `WFI` giữa các nhịp 1 ms; trên F1
+  HCLK tắt trong Sleep khi bit này bằng 0, nên ST-Link không đọc được bộ nhớ của board đang chạy (`DEV_TARGET_CMD_ERR`
+  ở chế độ hot plug, "Cannot connect to access port 0" ở chế độ thường; nạp kiểu `mode=UR` vẫn được). Gặp trên board
+  thật đầu tiên chạy port này, 18/12/2026.
 - **`new_project.py` chỉ xuất file git theo dõi.** Trước đây chép mọi thứ trong thư mục clone, nên dự án mới mang theo
   hộp thư phiên (`_mailbox/`), log Renode, thư mục chưa commit (18 MB thừa ở lần xuất đầu cho F103). Không có git thì
   vẫn chép như cũ. `test_new_project` kiểm thêm `--port stm32f103` và việc này.
