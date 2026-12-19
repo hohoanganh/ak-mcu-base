@@ -166,6 +166,19 @@ void mb_master_poll(void) {
 		if (hal_rs485_rx_idle_ms() < frame_gap_ms) {
 			return;				/* still arriving */
 		}
+		if (frame_len < 4) {
+			/* Shorter than any RTU answer: line noise, not the answer. A bus
+			 * with nothing on it (or no fail-safe bias) gives one such byte
+			 * when the driver lets go of the line after the request (measured
+			 * on an F103 board, 19/12/2026). The slave waits t3.5 before it
+			 * answers, so the noise always ends as a fragment of its own:
+			 * drop it and keep waiting, the timeout still runs from sent_ms. */
+			frame_len = 0;
+			if (hal_millis() - sent_ms >= response_timeout) {
+				finish(MB_ERR_TIMEOUT);
+			}
+			return;
+		}
 		parse_answer();
 		return;
 	}

@@ -9,6 +9,11 @@ Tổng hợp tính năng v1.2.0 – v1.3.0 (Modbus mới + OTA qua RS485):
 
 ## Chưa phát hành
 
+- **Modbus master: mảnh dưới 4 byte là nhiễu, không phải câu trả lời.** Bus RS485 không gắn gì (hoặc thiếu điện trở
+  phân cực fail-safe) cho đúng một byte rác lúc bộ phát nhả đường dây sau yêu cầu (đo trên board F103 thật 19/12/2026:
+  bộ đếm byte nhận tăng đúng 1 mỗi yêu cầu, 0 khi bus nghỉ). Trước đây master báo `MB_ERR_BAD_RESPONSE` thay vì hết giờ,
+  và khi có slave thì byte đó có thể dính vào đầu câu trả lời thành lỗi CRC. Nay mảnh ngắn bị bỏ, master chờ tiếp tới hết
+  thời gian chờ tính từ lúc gửi xong. `test_master` thêm hai trường hợp (không có slave: hết giờ; có slave: đọc đúng).
 - **Port STM32F103: bật `DBGMCU_CR.DBG_SLEEP` lúc khởi động.** Vòng chờ của kernel ngủ `WFI` giữa các nhịp 1 ms; trên F1
   HCLK tắt trong Sleep khi bit này bằng 0, nên ST-Link không đọc được bộ nhớ của board đang chạy (`DEV_TARGET_CMD_ERR`
   ở chế độ hot plug, "Cannot connect to access port 0" ở chế độ thường; nạp kiểu `mode=UR` vẫn được). Gặp trên board

@@ -838,6 +838,38 @@ static void test_master(void) {
 		host_rs485_inject(bad, 7);
 		CHECK_EQ(master_run()->err, MB_ERR_CRC);
 	}
+	/* one stray byte when the driver lets go of an idle bus (measured on a
+	 * board with nothing on its RS485): noise, not an answer. Nobody there:
+	 * a timeout, not a bad response. A slave there: its answer still reads. */
+	{
+		uint8_t junk = 0xFF;
+		uint32_t i;
+
+		peer_silent = 1;
+		CHECK_EQ(mb_master_send(5, pdu, mb_pdu_read(pdu, 3, 0, 1), master_done), MB_OK);
+		while (hal_rs485_tx_busy()) {
+			host_advance_ms(1);
+		}
+		host_rs485_take_tx(pdu, sizeof(pdu));
+		host_rs485_inject(&junk, 1);
+		t0 = hal_millis();
+		CHECK_EQ(master_run()->err, MB_ERR_TIMEOUT);
+		CHECK(hal_millis() - t0 < 80);
+
+		peer_silent = 0;
+		CHECK_EQ(mb_master_send(5, pdu, mb_pdu_read(pdu, 3, 2, 1), master_done), MB_OK);
+		while (hal_rs485_tx_busy()) {
+			host_advance_ms(1);
+		}
+		host_rs485_inject(&junk, 1);
+		for (i = 0; i < 5; i++) {			/* t3.5 at 19200 is 2 ms; the slave waits longer */
+			mb_master_poll();
+			host_advance_ms(1);
+		}
+		CHECK_EQ(master_run()->err, MB_OK);
+		CHECK_EQ(mb_result_regs(mb_master_result(), r, 4), 1);
+		CHECK_EQ(r[0], 99);
+	}
 	/* bad arguments never reach the bus */
 	CHECK_EQ(mb_pdu_read(pdu, 3, 0, 126), 0);
 	CHECK_EQ(mb_pdu_read(pdu, 3, 0xFFFF, 2), 0);
