@@ -9,6 +9,13 @@ Tổng hợp tính năng v1.2.0 – v1.3.0 (Modbus mới + OTA qua RS485):
 
 ## Chưa phát hành
 
+- **Base cũ (`legacy/`): bootloader nhận chân theo board từ `build_flags`.** Nút MODE, LED và CS của flash ngoài nằm
+  trong `#ifndef`, nên board khác kit chỉ cần khai `-DFLASH_CE_IO_PIN=...` (đủ PIN / PORT / CLOCK) thay vì sửa
+  `io_cfg.h`. Trước đây app chuyển chân mà bootloader giữ chân kit thì OTA qua flash ngoài xoá app rồi chép dữ liệu rác.
+  Thêm `-DBOOT_BUTTON_SETTLE_MS=30` cho board có tụ chống rung ở nút MODE mà không có điện trở kéo lên ngoài: tụ nạp
+  qua điện trở nội mất 5–9 ms, bootloader đọc nút trong 0,3 ms nên cấp điện là tưởng nút đang giữ và đứng chờ nạp UART.
+  Không khai gì thì ảnh bootloader giống hệt từng byte bản trước, `BOOT_VER` vẫn 0.0.3. **Mới build, chưa chạy trên
+  board khác kit.**
 - **Modbus master: mảnh dưới 4 byte là nhiễu, không phải câu trả lời.** Bus RS485 không gắn gì (hoặc thiếu điện trở
   phân cực fail-safe) cho đúng một byte rác lúc bộ phát nhả đường dây sau yêu cầu (đo trên board F103 thật 19/12/2026:
   bộ đếm byte nhận tăng đúng 1 mỗi yêu cầu, 0 khi bus nghỉ). Trước đây master báo `MB_ERR_BAD_RESPONSE` thay vì hết giờ,

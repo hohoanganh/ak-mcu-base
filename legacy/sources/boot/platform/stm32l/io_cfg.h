@@ -28,12 +28,25 @@ extern "C"
 #define SSD1306_CLK_PIN					(0x03)
 #define SSD1306_DATA_PIN				(0x04)
 
+/*
+ * Chan mac dinh la cua AK Base Kit. Board khac thi dat trong build_flags cua env
+ * boot, du ca ba macro PIN / PORT / CLOCK, vi du:
+ *   -DFLASH_CE_IO_PIN=GPIO_Pin_4
+ *   -DFLASH_CE_IO_PORT=GPIOA
+ *   -DFLASH_CE_IO_CLOCK=RCC_AHBPeriph_GPIOA
+ * Bootloader chi dung ba nhom chan: BUTTON_MODE, LED_LIFE (sang o muc THAP) va
+ * FLASH_CE. Sai FLASH_CE thi khi OTA qua flash ngoai bootloader xoa app roi chep
+ * du lieu rac vao.
+ */
+
 /******************************************************************************
  *Pin map button
 *******************************************************************************/
+#ifndef BUTTON_MODE_IO_PIN
 #define BUTTON_MODE_IO_PIN				(GPIO_Pin_4)
 #define BUTTON_MODE_IO_PORT				(GPIOB)
 #define BUTTON_MODE_IO_CLOCK			(RCC_AHBPeriph_GPIOB)
+#endif
 
 #define BUTTON_UP_IO_PIN				(GPIO_Pin_13)
 #define BUTTON_UP_IO_PORT				(GPIOC)
@@ -46,9 +59,11 @@ extern "C"
 /*****************************************************************************
  *Pin map led life
 ******************************************************************************/
+#ifndef LED_LIFE_IO_PIN
 #define LED_LIFE_IO_PIN					(GPIO_Pin_8)
 #define LED_LIFE_IO_PORT				(GPIOB)
 #define LED_LIFE_IO_CLOCK				(RCC_AHBPeriph_GPIOB)
+#endif
 
 /*****************************************************************************
  *Pin map nRF24l01
@@ -69,9 +84,11 @@ extern "C"
 /*****************************************************************************
  *Pin map Flash W25Q256
 ******************************************************************************/
+#ifndef FLASH_CE_IO_PIN
 #define FLASH_CE_IO_PIN					(GPIO_Pin_14)
 #define FLASH_CE_IO_PORT				(GPIOB)
 #define FLASH_CE_IO_CLOCK				(RCC_AHBPeriph_GPIOB)
+#endif
 
 /****************************************************************************
  *Pin map ssd1306

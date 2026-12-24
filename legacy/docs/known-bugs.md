@@ -414,6 +414,15 @@ báo `0.0.0.3` — không có cách nào biết board đang chạy bản nào.
 app v1.1.2 in `App version: 1.1.2.0` lúc khởi động và ở lệnh `ver`. (Bootloader giữ version riêng
 `BOOT_VER`, hiện 0.0.3.)
 
+## 14. `sys_ctrl_delay_us/ms()` của bootloader không chờ — CHƯA SỬA
+
+**File:** `sources/boot/platform/stm32l/sys_cfg.c`
+
+`delay_coeficient` khởi tạo bằng 0 và không nơi nào trong bootloader gán lại, nên vòng chờ luôn có 0 lần lặp (GCC rút
+hẳn hệ số thành hằng số 0, thấy bằng `objdump`, 24/12/2026). Các chỗ gọi (chờ flash SPI, chờ 1 s trước khi khởi động
+lại) chạy không có khoảng nghỉ. Chưa sửa vì đổi nhịp của bootloader đã phát hành, cần thử lại OTA trên kit. Mã mới cần
+chờ trong bootloader thì đừng dùng hai hàm này.
+
 ---
 
 ## Bẫy — không phải lỗi, nhưng đã làm mất thời gian

@@ -28,7 +28,23 @@ void set_uart_boot_cmd_handler(pf_uart_boot_cmd_handler handler) {
 	}
 }
 
+/* Cho chan nut len muc cao truoc khi doc (ms). Nut co tu chong rung ma chi keo len
+ * bang dien tro noi (~45K) thi luc moi cap dien chan con o muc 0 vai ms: vong doc
+ * duoi day chi dai ~0,3 ms nen tuong nut dang giu va dung cho nap UART mai.
+ * 0,1 uF can ~5 den 9 ms, dat 30. Board khong co tu: de 0. */
+#ifndef BOOT_BUTTON_SETTLE_MS
+#define BOOT_BUTTON_SETTLE_MS	(0)
+#endif
+
 uint32_t uart_boot_is_required() {
+#if (BOOT_BUTTON_SETTLE_MS > 0)
+	/* Khong dung sys_ctrl_delay_ms(): trong bootloader ham do khong cho
+	 * (delay_coeficient khong duoc gan, luon bang 0). Moi vong o day mat it
+	 * nhat 12 chu ky, nen cho KHONG NGAN HON so ms da dat; chan len la thoat. */
+	for (uint32_t n = SystemCoreClock / 1000 * BOOT_BUTTON_SETTLE_MS / 12;
+			n && !io_button_mode_read(); n--);
+#endif
+
 	for (int i = 0; i < 300; i++) {
 		if (io_button_mode_read()) {
 			return 0;
